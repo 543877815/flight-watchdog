@@ -1,20 +1,16 @@
-"""去哪儿 (flight.qunar.com) 机票爬虫。"""
+"""去哪儿 (flight.qunar.com) 机票采集器。"""
 
-import json
 from datetime import datetime
 
-from .base import BaseScraper, RouteConfig, FlightResult
+from .base import BaseCollector
+from data.models import RouteConfig
 
 
-class QunarScraper(BaseScraper):
+class QunarCollector(BaseCollector):
     platform = "qunar"
 
     def build_search_url(self, route: RouteConfig) -> str:
-        """构建去哪儿搜索 URL。
-
-        国内: fromDeparture / toDeparture 参数
-        国际: 通过首页导航
-        """
+        """构建去哪儿搜索 URL。"""
         travel_date = route.travel_date or datetime.now().strftime("%Y-%m-%d")
 
         if route.type == "domestic":
@@ -26,7 +22,6 @@ class QunarScraper(BaseScraper):
                 f"&from=fi_home_search"
             )
         else:
-            # 国际航班：使用不同的参数名
             return (
                 f"https://flight.qunar.com/site/oneway_list.htm?"
                 f"from={route.depart_code}"
@@ -36,13 +31,9 @@ class QunarScraper(BaseScraper):
             )
 
     def extract_flights_js(self) -> str:
-        """返回 Qunar 搜索结果提取 JS。
-
-        在页面 DOM 中查找航班卡片并提取标准化数据。
-        """
+        """返回 Qunar 搜索结果提取 JS。"""
         return r"""
 (function() {
-  // 策略1: 查找标准航班列表项
   const cards = Array.from(
     document.querySelectorAll(
       ".air, .flight-item, .list-item, [class*=flightCard], [class*=flight-item], " +
@@ -54,7 +45,6 @@ class QunarScraper(BaseScraper):
   });
 
   if (cards.length === 0) {
-    // 策略2: 更宽松的匹配
     const allDivs = Array.from(document.querySelectorAll("div"))
       .filter(d => {
         const t = (d.innerText || "").replace(/\s+/g, " ");
@@ -71,29 +61,23 @@ function extractFromCards(cards) {
   return cards.slice(0, 30).map(el => {
     const t = (el.innerText || "").replace(/\s+/g, " ");
 
-    // 航空公司名 + 航班号
-    // 常见格式: "东方航空 MU5101" / "春秋航空 9C8812"
     const flightNoMatch = t.match(/([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/);
     const flightNo = flightNoMatch ? flightNoMatch[0] : "";
 
-    // 航空公司 — 取航班号前的文字
     let airline = "";
     if (flightNo) {
       const idx = t.indexOf(flightNo);
       const before = t.substring(Math.max(0, idx - 20), idx).trim();
-      // 提取中文或英文航空名
       const airlineMatch = before.match(
-        /([一-龥]{2,8}(?:航空|航)|(?:Air|China|Eastern|Southern|Spring)[A-Za-z ]{2,20})/
+        /([一-鿿]{2,8}(?:航空|航)|(?:Air|China|Eastern|Southern|Spring)[A-Za-z ]{2,20})/
       );
       airline = airlineMatch ? airlineMatch[1] : before.split(" ").pop() || "";
     }
 
-    // 时间
     const times = t.match(/(\d{2}:\d{2})/g) || [];
     const departTime = times[0] || "";
     const arriveTime = times.length >= 2 ? times[times.length - 1] : "";
 
-    // 价格 — 取第一个 ¥数字
     const priceMatches = (t.match(/¥\s*(\d{3,}(?:,\d{3})*)/g) || [])
       .map(s => parseInt(s.replace(/[^\d]/g, ""), 10))
       .filter(n => n > 10);
@@ -102,14 +86,12 @@ function extractFromCards(cards) {
     const tax = taxMatch ? parseInt(taxMatch[1], 10) : null;
     const totalPrice = tax ? price + tax : price;
 
-    // 经停
     const stopsMatch = t.match(/(经停|中转)(\d+)?/);
     const stops = stopsMatch ? (parseInt(stopsMatch[2] || "1", 10)) : 0;
     const stopCities = [];
-    const stopCityMatch = t.match(/(?:经停|中转)([一-龥]{2,4})/);
+    const stopCityMatch = t.match(/(?:经停|中转)([一-鿿]{2,4})/);
     if (stopCityMatch) stopCities.push(stopCityMatch[1]);
 
-    // 行李额 — 关键字段
     const baggageMatch = t.match(
       /(?:免费|含)?(?:托运行李|行李)[：:]?\s*(\d+kg(?:\s*×\s*\d+)?)|(无免费(?:托运行李|行李额))|(\d+kg)/
     );
@@ -119,7 +101,6 @@ function extractFromCards(cards) {
 
     if (baggageMatch) {
       if (baggageMatch[2]) {
-        // "无免费托运行李"
         freeBaggage = false;
         baggageDetail = baggageMatch[2];
       } else {
@@ -129,7 +110,6 @@ function extractFromCards(cards) {
       }
     }
 
-    // 也检查更宽松的行李标记
     if (!baggageDetail) {
       const bgTag = t.match(/行李额[：:]?\s*([^¥\s]{2,15})/);
       if (bgTag) {
@@ -140,16 +120,11 @@ function extractFromCards(cards) {
       }
     }
 
-    // 舱位
     const cabinMatch = t.match(/(经济舱|商务舱|头等舱|公务舱|超经)/);
     const cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
 
-    // 预订链接
     const link = el.querySelector("a[href]");
     const bookingUrl = link ? link.href : (el.closest("a") ? el.closest("a").href : "");
-
-    // 直飞检测
-    const isDirect = /直飞/.test(t) || (stops === 0 && !/经停|中转/.test(t));
 
     return {
       airline: airline.trim(),

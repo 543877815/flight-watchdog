@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 
-DB_PATH = Path(__file__).resolve().parent / "data" / "flights.db"
+DB_PATH = Path(__file__).resolve().parent / "flights.db"
 
 
 def _dict_factory(cursor, row):
@@ -162,7 +162,6 @@ def query_flights_for_booking(
     max_stops: 最大经停次数
     """
     conn = get_connection()
-    # 获取最新批次的 fetched_at
     latest_time = conn.execute("""
         SELECT fetched_at FROM flight_prices
         WHERE route_key = ?

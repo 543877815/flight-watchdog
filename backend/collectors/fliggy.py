@@ -1,4 +1,4 @@
-"""飞猪 (sjipiao.fliggy.com) 机票爬虫。
+"""飞猪 (sjipiao.fliggy.com) 机票采集器。
 
 验证通过 2026-06-10: 直接 URL 导航即可获取搜索结果，无需登录、无需表单交互。
 """
@@ -6,20 +6,11 @@
 import json
 from datetime import datetime
 
-from .base import BaseScraper, RouteConfig, FlightResult
+from .base import BaseCollector
+from data.models import RouteConfig
 
 
-# IATA city codes for fliggy
-CITY_CODES = {
-    "SHA": "上海", "BJS": "北京", "PEK": "北京", "PKX": "北京",
-    "CAN": "广州", "SZX": "深圳", "CTU": "成都",
-    "TYO": "东京", "NRT": "东京", "HND": "东京",
-    "OSA": "大阪", "ICN": "首尔", "BKK": "曼谷",
-    "SIN": "新加坡", "HKG": "香港",
-}
-
-
-class FliggyScraper(BaseScraper):
+class FliggyCollector(BaseCollector):
     platform = "fliggy"
 
     def build_search_url(self, route: RouteConfig) -> str:
@@ -61,10 +52,9 @@ class FliggyScraper(BaseScraper):
     if (flightNo) {
       var idx = text.indexOf(flightNo);
       var before = text.substring(Math.max(0, idx - 12), idx);
-      var m = before.match(/([A-Za-z一-龥]{2,8})\s*$/);
+      var m = before.match(/([A-Za-z一-鿿]{2,8})\s*$/);
       airline = m ? m[1] : "";
-      // Clean: remove non-airline text
-      if (/[机型时分]/.test(airline)) airline = "";
+      if (/[机时分]/.test(airline)) airline = "";
     }
 
     // Times - first two HH:MM
@@ -76,11 +66,11 @@ class FliggyScraper(BaseScraper):
     var priceMatch = text.match(/[¥￥]\s*(\d{3,})/);
     var price = priceMatch ? parseInt(priceMatch[1], 10) : 0;
 
-    // Discount: "2.8折" etc.
+    // Discount
     var discountMatch = text.match(/(\d+\.?\d*折)/);
     var discount = discountMatch ? discountMatch[1] : "";
 
-    // Aircraft: 大型机/中型机/小型机 + model
+    // Aircraft
     var aircraftMatch = text.match(/([大中小]型机)\s*(\d{3})?/);
     var aircraft = aircraftMatch ? aircraftMatch[0] : "";
 
@@ -88,8 +78,8 @@ class FliggyScraper(BaseScraper):
     var durationMatch = text.match(/(约?\d+小时\d{0,2}分?)/);
     var duration = durationMatch ? durationMatch[1] : "";
 
-    // Airports - extract Chinese airport names
-    var airportPattern = /([一-龥]{2,4}国际机场T?\d?)/g;
+    // Airports
+    var airportPattern = /([一-鿿]{2,4}国际机场T?\d?)/g;
     var airports = [];
     var ap;
     while ((ap = airportPattern.exec(text)) !== null) {
@@ -102,12 +92,11 @@ class FliggyScraper(BaseScraper):
     var punctMatch = text.match(/(\d+\.?\d*%)\s*准点?/);
     var punctuality = punctMatch ? punctMatch[1] : "";
 
-    // Stops: only match when explicitly stated (not false positive from 中型机)
+    // Stops
     var stopMatch = text.match(/[经停]|[中转](?!型)/);
     var stops = stopMatch ? 1 : 0;
 
-    // Baggage: search for free baggage indicators
-    // Common phrases: 免费托运行李, 含行李额, 无免费行李
+    // Baggage
     var freeBaggage = false;
     var baggageWeight = "";
     var baggageDetail = "";
@@ -132,7 +121,7 @@ class FliggyScraper(BaseScraper):
     var cabinMatch = text.match(/(经济舱|商务舱|头等舱|公务舱)/);
     var cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
 
-    // Booking link: "订票" button
+    // Booking link
     var bookingUrl = "";
     var links = card.querySelectorAll("a");
     for (var k = 0; k < links.length; k++) {
@@ -145,7 +134,6 @@ class FliggyScraper(BaseScraper):
         break;
       }
     }
-    // Fallback: last link in card
     if (!bookingUrl && links.length > 0) {
       bookingUrl = links[links.length - 1].href;
     }

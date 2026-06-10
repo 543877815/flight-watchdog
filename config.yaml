@@ -2,17 +2,20 @@
 # ==================
 
 # 监控航线
+# depart/arrive 可直接写中文城市名（如"香港""墨尔本"），系统自动解析为 IATA 码
+# 也可显式指定 depart_code/arrive_code 覆盖自动解析
+# return_date 用于往返航班（可选，不填则搜单程）
 routes:
+  # 国内：上海 → 北京
   - depart: "上海"
     arrive: "北京"
-    depart_code: "SHA"
-    arrive_code: "BJS"
-    type: domestic
+  # 国际：上海 → 东京
   - depart: "上海"
     arrive: "东京"
-    depart_code: "SHA"
-    arrive_code: "TYO"
-    type: international
+  # 国际往返：香港 → 墨尔本 (往返)
+  - depart: "香港"
+    arrive: "墨尔本"
+    return_date: "2026-06-14"
 
 # 搜索日期范围（从今天起的天数偏移）
 date_range:

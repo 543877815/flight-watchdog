@@ -16,20 +16,33 @@ class FliggyCollector(BaseCollector):
     def build_search_url(self, route: RouteConfig) -> str:
         """构建飞猪直搜 URL。
 
-        URL 模式: https://sjipiao.fliggy.com/flight_search_result.htm
-          ?tripType=0         (0=单程, 1=往返)
-          &depCity={IATA}
-          &arrCity={IATA}
-          &depDate={YYYY-MM-DD}
+        URL 模式:
+          国内单程: /flight_search_result.htm?tripType=0&depCity={IATA}&arrCity={IATA}&depDate={date}
+          国际单程: /ie/flight_search_result.htm?tripType=0&depCity={IATA}&arrCity={IATA}&depDate={date}
+          往返:     tripType=1, 额外加 arrDate={return_date}
         """
         travel_date = route.travel_date or datetime.now().strftime("%Y-%m-%d")
-        return (
-            f"https://sjipiao.fliggy.com/flight_search_result.htm"
-            f"?tripType=0"
+
+        # 国际航线使用 /ie/ 路径
+        if route.type == "international":
+            base_path = "https://sjipiao.fliggy.com/ie/flight_search_result.htm"
+        else:
+            base_path = "https://sjipiao.fliggy.com/flight_search_result.htm"
+
+        # 往返 vs 单程
+        trip_type = 1 if route.is_round_trip else 0
+
+        params = (
+            f"?tripType={trip_type}"
             f"&depCity={route.depart_code}"
             f"&arrCity={route.arrive_code}"
             f"&depDate={travel_date}"
         )
+
+        if route.is_round_trip and route.return_date:
+            params += f"&arrDate={route.return_date}"
+
+        return base_path + params
 
     def extract_flights_js(self) -> str:
         """返回飞猪搜索结果提取 JS（纯 ASCII unicode escape，无编码问题）。"""

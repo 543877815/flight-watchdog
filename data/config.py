@@ -9,6 +9,7 @@ from .models import (
     AppConfig, RouteConfig, NotificationConfig, PriceAlert,
     BrowserConfig, BaggageConfig, PreferencesConfig,
 )
+from .cities import resolve_route
 
 
 # 默认配置路径
@@ -46,16 +47,30 @@ class ConfigManager:
 
         raw = yaml.safe_load(content) or {}
 
-        # 解析 routes
+        # 解析 routes — 支持城市名自动解析为 IATA 码
         routes = []
         for r in raw.get("routes", []):
+            depart = r.get("depart", "")
+            arrive = r.get("arrive", "")
+            # 如果显式指定了 code 则用，否则从城市名解析
+            if r.get("depart_code") and r.get("arrive_code"):
+                dep_code = r["depart_code"]
+                arr_code = r["arrive_code"]
+                route_type = r.get("type", "domestic")
+            else:
+                try:
+                    dep_code, arr_code, route_type = resolve_route(depart, arrive)
+                except KeyError as e:
+                    print(f"[config] 航线 '{depart}→{arrive}' 解析失败: {e}")
+                    continue
             routes.append(RouteConfig(
-                depart=r.get("depart", ""),
-                arrive=r.get("arrive", ""),
-                depart_code=r.get("depart_code", ""),
-                arrive_code=r.get("arrive_code", ""),
-                type=r.get("type", "domestic"),
+                depart=depart,
+                arrive=arrive,
+                depart_code=dep_code,
+                arrive_code=arr_code,
+                type=route_type,
                 travel_date=r.get("travel_date"),
+                return_date=r.get("return_date"),
             ))
 
         # 解析 notification

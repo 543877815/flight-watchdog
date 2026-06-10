@@ -10,17 +10,26 @@ from typing import Optional
 
 @dataclass
 class RouteConfig:
-    """航线配置。"""
-    depart: str
-    arrive: str
-    depart_code: str
-    arrive_code: str
-    type: str = "domestic"               # "domestic" | "international"
-    travel_date: Optional[str] = None    # YYYY-MM-DD
+    """航线配置。
+
+    用于 config.yaml 和内部流转。depart/arrive 接受城市名或 IATA 码，
+    加载时由 ConfigManager 解析为 depart_code/arrive_code。
+    """
+    depart: str                          # 城市名（"香港"）或 IATA 码（"HKG"）
+    arrive: str                          # 城市名（"墨尔本"）或 IATA 码（"MEL"）
+    depart_code: str = ""                # 解析后的 IATA 码（自动填充）
+    arrive_code: str = ""                # 解析后的 IATA 码（自动填充）
+    type: str = ""                       # "domestic" | "international"（自动推断）
+    travel_date: Optional[str] = None    # 出发日期 YYYY-MM-DD
+    return_date: Optional[str] = None    # 返程日期（往返时使用，可选）
 
     @property
     def route_key(self) -> str:
         return f"{self.depart_code}-{self.arrive_code}"
+
+    @property
+    def is_round_trip(self) -> bool:
+        return bool(self.return_date)
 
 
 @dataclass

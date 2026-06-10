@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 
 from data.storage import query_latest, get_previous_price, get_stats
-from backend.analyzers.scorer import effective_price
+from core.analyzers.scorer import effective_price
 
 
 def build_daily_report(routes: list, config: dict) -> tuple[str, str]:

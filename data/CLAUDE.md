@@ -1,6 +1,6 @@
 # data/ — Data Layer
 
-Models, persistence, configuration, and city-code registry. Zero dependencies on `backend/` or `frontend/`.
+Models, persistence, configuration, and city-code registry. Zero dependencies on `core/` or `frontend/`.
 
 ## Models (`models.py`)
 

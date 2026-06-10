@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from data.storage import query_latest, query_flights_for_booking, get_cheapest_with_baggage
-from backend.analyzers.scorer import effective_price, format_flight_for_order, top_picks
+from core.analyzers.scorer import effective_price, format_flight_for_order, top_picks
 
 
 def query_flights(

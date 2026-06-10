@@ -1,6 +1,6 @@
 # frontend/ — User-Facing Layer
 
-CLI, query tools, and terminal report previews. Depends on `backend/` and `data/`.
+CLI, query tools, and terminal report previews. Depends on `core/` and `data/`.
 
 ## CLI (`cli.py`)
 

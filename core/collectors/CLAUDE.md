@@ -1,4 +1,4 @@
-# backend/collectors/ — Browser Automation Collectors
+# core/collectors/ — Browser Automation Collectors
 
 Each collector drives [browser-harness](../../../browser-harness) (CDP-based Chrome automation) to scrape flight data from OTA websites.
 

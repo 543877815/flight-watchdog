@@ -4,7 +4,7 @@
 注册到 COLLECTOR_REGISTRY。
 
 用法:
-    from backend.collectors import COLLECTOR_REGISTRY
+    from core.collectors import COLLECTOR_REGISTRY
     collector_cls = COLLECTOR_REGISTRY["fliggy"]
 """
 
@@ -28,7 +28,7 @@ def _discover():
         if name in ("base",):
             continue
         try:
-            module = importlib.import_module(f"backend.collectors.{name}")
+            module = importlib.import_module(f"core.collectors.{name}")
             for _, cls in inspect.getmembers(module, inspect.isclass):
                 if (
                     issubclass(cls, BaseCollector)

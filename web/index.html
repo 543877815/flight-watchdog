@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flight Price Monitor</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;background:#f0f2f5;color:#333}
+.header{background:linear-gradient(135deg,#1a56db,#1e40af);color:#fff;padding:14px 24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.header h1{font-size:20px;font-weight:600}
+.header .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.header select,.header button,.header input{padding:8px 14px;border-radius:6px;border:none;font-size:13px}
+.header select{background:#fff;color:#333;min-width:200px}
+.header button{background:#fff;color:#1a56db;cursor:pointer;font-weight:600}
+.header button:hover{background:#e8f0fe}
+.header button.primary{background:#ff6b35;color:#fff}
+.header button.primary:hover{background:#e55a2b}
+.container{max-width:1500px;margin:0 auto;padding:20px}
+.panel{background:#fff;border-radius:10px;padding:16px 20px;margin-bottom:16px;box-shadow:0 1px 3px rgba(0,0,0,.06);display:none}
+.panel.show{display:block}
+.panel h3{font-size:15px;color:#555;margin-bottom:12px}
+.panel .row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px}
+.panel label{font-size:12px;color:#888;display:block;margin-bottom:4px}
+.panel input,.panel select{padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px}
+.panel .platform-cbs{display:flex;gap:12px;flex-wrap:wrap}
+.panel .platform-cbs label{display:flex;align-items:center;gap:4px;font-size:13px;color:#444;cursor:pointer}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.stat-card{background:#fff;border-radius:10px;padding:18px 20px;box-shadow:0 1px 3px rgba(0,0,0,.06);position:relative;overflow:hidden}
+.stat-card::after{content:'';position:absolute;top:0;left:0;width:4px;height:100%}
+.stat-card:nth-child(1)::after{background:#1a56db}
+.stat-card:nth-child(2)::after{background:#059669}
+.stat-card:nth-child(3)::after{background:#d97706}
+.stat-card:nth-child(4)::after{background:#7c3aed}
+.stat-card .label{font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
+.stat-card .value{font-size:26px;font-weight:700}
+.stat-card .sub{font-size:11px;color:#999;margin-top:4px}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
+.chart-box{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.chart-box h3{font-size:14px;color:#555;margin-bottom:8px}
+.chart{width:100%;height:320px}
+.table-box{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:auto}
+.table-box h3{font-size:14px;color:#555;margin-bottom:8px}
+.filters{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
+.filters select,.filters label,.filters input{padding:6px 10px;border:1px solid #ddd;border-radius:4px;font-size:12px}
+.filters label{display:flex;align-items:center;gap:4px;border:none;cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:12px;min-width:900px}
+th{background:#f8f9fb;padding:9px 10px;text-align:left;font-weight:600;border-bottom:2px solid #e0e0e0;cursor:pointer;white-space:nowrap;user-select:none}
+th:hover{background:#e8f0fe}
+th .arrow{font-size:10px;margin-left:2px}
+td{padding:8px 10px;border-bottom:1px solid #f0f0f0}
+tr:hover td{background:#f8f9ff}
+.badge{display:inline-block;padding:2px 7px;border-radius:3px;font-size:10px;font-weight:600}
+.bg-direct{background:#e6f4ea;color:#137333}
+.bg-connect{background:#fef7e0;color:#b06000}
+.bg-yes{background:#e8f0fe;color:#1a56db}
+.bg-no{background:#fce8e6;color:#c5221f}
+.price{font-weight:700;color:#1a56db}
+a.book-link{color:#1a56db;text-decoration:none;font-weight:600}
+a.book-link:hover{text-decoration:underline}
+.status-msg{padding:8px 12px;border-radius:6px;font-size:12px;margin-top:8px}
+.status-msg.info{background:#e8f0fe;color:#1a56db}
+.status-msg.ok{background:#e6f4ea;color:#137333}
+.status-msg.err{background:#fce8e6;color:#c5221f}
+.empty{text-align:center;padding:40px;color:#999}
+@media(max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}.charts{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>&#9992; Flight Price Monitor</h1>
+  <div class="controls">
+    <select id="routeSelect" onchange="loadAll()"><option>Loading...</option></select>
+    <button onclick="loadAll()">&#8635; Refresh</button>
+    <button class="primary" onclick="toggleScrape()">&#9889; Scrape Now</button>
+  </div>
+</div>
+
+<!-- Scrape Panel -->
+<div class="panel" id="scrapePanel">
+  <h3>Trigger Scraping</h3>
+  <div class="row">
+    <div><label>Departure City</label><input id="sDep" placeholder="e.g. HKG" style="width:100px"></div>
+    <div><label>Arrival City</label><input id="sArr" placeholder="e.g. MEL" style="width:100px"></div>
+    <div><label>Depart Date</label><input id="sDate" type="date" style="width:140px"></div>
+    <div><label>Return Date</label><input id="sRet" type="date" style="width:140px"></div>
+  </div>
+  <div class="platform-cbs" id="platformCbs"></div>
+  <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
+    <button class="primary" onclick="doScrape()">Start Scraping</button>
+    <span id="scrapeStatus"></span>
+  </div>
+</div>
+
+<div class="container">
+  <!-- Stats -->
+  <div class="stats" id="statsRow"></div>
+
+  <!-- Charts -->
+  <div class="charts">
+    <div class="chart-box"><h3>Price Trend (30 days)</h3><div class="chart" id="trendChart"></div></div>
+    <div class="chart-box"><h3>Cross-Platform Comparison</h3><div class="chart" id="compareChart"></div></div>
+  </div>
+
+  <!-- Flight Table -->
+  <div class="table-box">
+    <h3>Latest Flights</h3>
+    <div class="filters">
+      <select id="fPlatform" onchange="loadFlights()"><option value="">All Platforms</option></select>
+      <label><input type="checkbox" id="fDirect" onchange="loadFlights()"> Direct only</label>
+      <label><input type="checkbox" id="fBaggage" onchange="loadFlights()"> With baggage</label>
+      <select id="fSort" onchange="loadFlights()">
+        <option value="price">Price (lowest)</option>
+        <option value="effective_price">Effective Price (with baggage)</option>
+        <option value="depart_time">Departure Time</option>
+        <option value="airline">Airline</option>
+      </select>
+      <span id="flightCount" style="font-size:12px;color:#888;margin-left:auto"></span>
+    </div>
+    <div id="flightTable" style="overflow-x:auto"></div>
+  </div>
+</div>
+
+<script>
+const API = '';
+let currentRoute = '';
+let trendChart, compareChart;
+
+function initCharts() {
+  trendChart = echarts.init(document.getElementById('trendChart'));
+  compareChart = echarts.init(document.getElementById('compareChart'));
+}
+
+async function init() {
+  initCharts();
+  try {
+    const routes = await fetch(API+'/api/routes').then(r=>r.json());
+    const sel = document.getElementById('routeSelect');
+    sel.innerHTML = routes.map(r=>`<option value="${r.key}">${r.depart} -> ${r.arrive} (${r.key})</option>`).join('');
+    if(routes.length){sel.value=routes[0].key;currentRoute=routes[0].key;loadAll();}
+  } catch(e) { showEmpty('Cannot reach API. Start server: npm start in server/'); }
+
+  try {
+    const platforms = await fetch(API+'/api/platforms').then(r=>r.json());
+    document.getElementById('platformCbs').innerHTML = platforms.map(p=>
+      `<label><input type="checkbox" value="${p}" checked> ${p}</label>`).join('');
+    const pfSel = document.getElementById('fPlatform');
+    platforms.forEach(p=>{const o=document.createElement('option');o.value=p;o.textContent=p;pfSel.appendChild(o)});
+  } catch(e){}
+}
+
+async function loadAll() {
+  currentRoute = document.getElementById('routeSelect').value;
+  if(!currentRoute) return;
+  await Promise.all([loadStats(), loadTrend(), loadCompare(), loadFlights()]);
+}
+
+async function loadStats(){
+  try{
+    const s=await fetch(API+`/api/stats/${currentRoute}?days=30`).then(r=>r.json());
+    const cards=document.getElementById('statsRow');
+    cards.innerHTML=`
+      <div class="stat-card"><div class="label">Total Flights</div><div class="value">${s.count||0}</div><div class="sub">latest batch</div></div>
+      <div class="stat-card"><div class="label">Min Price</div><div class="value">${s.min_price?'CNY '+Number(s.min_price).toLocaleString():'-'}</div><div class="sub">best deal</div></div>
+      <div class="stat-card"><div class="label">Avg Price</div><div class="value">${s.avg_price?'CNY '+Math.round(s.avg_price).toLocaleString():'-'}</div><div class="sub">${s.count||0} flights</div></div>
+      <div class="stat-card"><div class="label">Baggage Rate</div><div class="value">${s.count?Math.round((s.with_baggage||0)/s.count*100):0}%</div><div class="sub">${s.with_baggage||0} with / ${s.without_baggage||0} without</div></div>`;
+  }catch(e){}
+}
+
+async function loadTrend(){
+  try{
+    const data=await fetch(API+`/api/flights/${currentRoute}/trend?days=30`).then(r=>r.json());
+    if(!data.length){trendChart.setOption({title:{text:'No trend data yet',left:'center',top:'center',textStyle:{fontSize:13,color:'#999'}}});return}
+    trendChart.setOption({
+      tooltip:{trigger:'axis'},
+      legend:{data:['Min','Avg','Max'],bottom:0},
+      grid:{left:60,right:20,top:10,bottom:30},
+      xAxis:{type:'category',data:data.map(d=>d.day),axisLabel:{rotate:30,fontSize:10}},
+      yAxis:{type:'value',axisLabel:{formatter:v=>'CNY '+(v/1000).toFixed(0)+'k'}},
+      series:[
+        {name:'Min',type:'line',data:data.map(d=>d.min_price),smooth:true,lineStyle:{color:'#059669'},itemStyle:{color:'#059669'},symbol:'none'},
+        {name:'Avg',type:'line',data:data.map(d=>d.avg_price),smooth:true,lineStyle:{color:'#1a56db',width:2},itemStyle:{color:'#1a56db'},symbol:'none'},
+        {name:'Max',type:'line',data:data.map(d=>d.max_price),smooth:true,lineStyle:{color:'#d97706',type:'dashed'},itemStyle:{color:'#d97706'},symbol:'none'},
+      ]
+    });
+  }catch(e){}
+}
+
+async function loadCompare(){
+  try{
+    const data=await fetch(API+`/api/compare/${currentRoute}`).then(r=>r.json());
+    if(!data.platforms||!data.platforms.length){compareChart.setOption({title:{text:'No comparison data',left:'center',top:'center',textStyle:{fontSize:13,color:'#999'}}});return}
+    const pf=data.platforms;
+    compareChart.setOption({
+      tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},
+      legend:{data:['Min Price','Avg Price'],bottom:0},
+      grid:{left:80,right:20,top:10,bottom:30},
+      xAxis:{type:'category',data:pf.map(p=>p.platform)},
+      yAxis:{type:'value',axisLabel:{formatter:v=>'CNY '+(v/1000).toFixed(0)+'k'}},
+      series:[
+        {name:'Min Price',type:'bar',data:pf.map(p=>p.min_price),itemStyle:{color:'#059669'},label:{show:true,position:'top',fontSize:10,formatter:p=>'CNY '+p.value.toLocaleString()}},
+        {name:'Avg Price',type:'bar',data:pf.map(p=>Math.round(p.avg_price)),itemStyle:{color:'#93c5fd'}},
+      ]
+    });
+  }catch(e){}
+}
+
+async function loadFlights(){
+  try{
+    const params=new URLSearchParams({limit:200,sortBy:document.getElementById('fSort').value});
+    const pf=document.getElementById('fPlatform').value;
+    if(pf)params.set('platform',pf);
+    if(document.getElementById('fDirect').checked)params.set('directOnly','true');
+    if(document.getElementById('fBaggage').checked)params.set('baggageOnly','true');
+    const data=await fetch(API+`/api/flights/${currentRoute}?${params}`).then(r=>r.json());
+    const flights=data.flights||[];
+    document.getElementById('flightCount').textContent=`${flights.length} flights`;
+    if(!flights.length){document.getElementById('flightTable').innerHTML='<div class="empty">No flights found. Try scraping first.</div>';return}
+    const direct=flights.filter(f=>f.stops===0&&f.flight_no);
+    const conn=flights.filter(f=>f.stops>0);
+    const sorted=[...direct,...conn];
+    let html='<table><thead><tr><th>#</th><th>Platform</th><th>Airline</th><th>Flight</th><th>Depart</th><th>Arrive</th><th>Stops</th><th>Price</th><th>Baggage</th><th>Book</th></tr></thead><tbody>';
+    sorted.forEach((f,i)=>{
+      const stopsB=f.stops===0?'<span class="badge bg-direct">Direct</span>':`<span class="badge bg-connect">${f.stops} stop</span>`;
+      const bgB=f.free_baggage?'<span class="badge bg-yes">Yes</span>':'<span class="badge bg-no">No</span>';
+      const book=f.booking_url?`<a class="book-link" href="${f.booking_url}" target="_blank">Book &#8599;</a>`:'-';
+      html+=`<tr><td>${i+1}</td><td>${f.platform||''}</td><td>${(f.airline||'').substring(0,14)}</td><td><b>${f.flight_no||''}</b></td><td>${f.depart_time||''}</td><td>${f.arrive_time||''}</td><td>${stopsB}</td><td class="price">${Number(f.total_price||0).toLocaleString()}</td><td>${bgB}</td><td>${book}</td></tr>`;
+    });
+    html+=`</tbody></table><p style="margin-top:8px;color:#888;font-size:11px">Direct: ${direct.length} | Connecting: ${conn.length} | Total: ${flights.length}</p>`;
+    document.getElementById('flightTable').innerHTML=html;
+  }catch(e){document.getElementById('flightTable').innerHTML=`<div class="empty">Error: ${e.message}</div>`}
+}
+
+function toggleScrape(){
+  document.getElementById('scrapePanel').classList.toggle('show');
+}
+
+async function doScrape(){
+  const depart=document.getElementById('sDep').value.trim();
+  const arrive=document.getElementById('sArr').value.trim();
+  const depDate=document.getElementById('sDate').value;
+  const retDate=document.getElementById('sRet').value||null;
+  if(!depart||!arrive||!depDate){alert('Fill all required fields');return}
+  const platforms=[...document.querySelectorAll('#platformCbs input:checked')].map(c=>c.value);
+  const status=document.getElementById('scrapeStatus');
+  status.innerHTML='<span class="status-msg info">Scraping...</span>';
+  for(const platform of platforms){
+    status.innerHTML=`<span class="status-msg info">Scraping ${platform}...</span>`;
+    try{
+      const r=await fetch(API+'/api/scrape',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({depart,arrive,depDate,platform,returnDate:retDate})}).then(r=>r.json());
+      if(r.success){
+        status.innerHTML=`<span class="status-msg ok">${platform}: ${r.flightCount} flights (${(r.durationMs/1000).toFixed(1)}s)</span>`;
+      }else{
+        status.innerHTML=`<span class="status-msg err">${platform}: failed (${r.error||'unknown'})</span>`;
+      }
+    }catch(e){
+      status.innerHTML=`<span class="status-msg err">${platform}: ${e.message}</span>`;
+    }
+  }
+  status.innerHTML+='<span class="status-msg ok">Done! Refreshing...</span>';
+  setTimeout(loadAll,1000);
+}
+
+function showEmpty(msg){document.getElementById('flightTable').innerHTML=`<div class="empty">${msg}</div>`}
+window.addEventListener('resize',()=>{trendChart&&trendChart.resize();compareChart&&compareChart.resize()});
+init();
+</script>
+</body>
+</html>

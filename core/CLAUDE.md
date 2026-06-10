@@ -1,11 +1,11 @@
-# backend/ — Business Logic Layer
+# core/ — Business Logic Layer
 
 Collectors, analyzers, notifiers, and the pipeline orchestrator.
 
 ## Directory map
 
 ```
-backend/
+core/
 ├── collectors/     # browser-harness CDP scripts per OTA platform
 ├── analyzers/      # cross-platform comparison + baggage scoring
 ├── notifiers/      # WeChat push (ServerChan + PushPlus dual channel)
@@ -14,9 +14,9 @@ backend/
 
 ## Plugin Auto-Discovery
 
-`backend/collectors/__init__.py` scans the package on import. Any module with a `BaseCollector` subclass that has `platform = "<name>"` is auto-registered into `COLLECTOR_REGISTRY`. Adding a new platform:
+`core/collectors/__init__.py` scans the package on import. Any module with a `BaseCollector` subclass that has `platform = "<name>"` is auto-registered into `COLLECTOR_REGISTRY`. Adding a new platform:
 
-1. Create `backend/collectors/<name>.py` with a class extending `BaseCollector`
+1. Create `core/collectors/<name>.py` with a class extending `BaseCollector`
 2. Set `platform = "<name>"` on the class
 3. Implement `build_search_url(route)` and `extract_flights_js()`
 4. Add `<name>` to `platforms:` in `config.yaml`
@@ -47,4 +47,4 @@ The core pricing model: `effective_price = total_price if free_baggage else tota
 
 ## See also
 
-- `backend/collectors/CLAUDE.md` — browser-harness integration, encoding rules, per-platform details
+- `core/collectors/CLAUDE.md` — browser-harness integration, encoding rules, per-platform details

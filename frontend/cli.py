@@ -21,9 +21,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from data.config import ConfigManager
 from data.storage import init_db
-from backend.orchestrator import run_pipeline
-from backend.notifiers.channels import send_notification
-from backend.notifiers.templates import build_daily_report
+from core.orchestrator import run_pipeline
+from core.notifiers.channels import send_notification
+from core.notifiers.templates import build_daily_report
 
 
 def cmd_run(config: dict, push: bool = True):
@@ -94,7 +94,7 @@ def cmd_test_push(config: dict):
 def cmd_query_route(route_key: str, config: dict):
     """查询指定航线最新数据（用于下单决策参考）。"""
     from data.storage import query_flights_for_booking
-    from backend.analyzers.scorer import format_flight_for_order, top_picks
+    from core.analyzers.scorer import format_flight_for_order, top_picks
 
     flights = query_flights_for_booking(route_key, min_baggage=True)
     if not flights:
@@ -131,7 +131,7 @@ def cmd_quick(depart: str, arrive: str, dep_date: str, ret_date: str = None):
     """
     from data.cities import resolve_city, get_city_name
     from data.models import RouteConfig
-    from backend.collectors.fliggy import FliggyCollector
+    from core.collectors.fliggy import FliggyCollector
 
     dep_code = resolve_city(depart)
     arr_code = resolve_city(arrive)
@@ -167,7 +167,7 @@ def _run_quick_harness(url: str):
     project_root = Path(__file__).resolve().parent.parent
 
     # Load the extraction JS from the collector
-    from backend.collectors.fliggy import FliggyCollector
+    from core.collectors.fliggy import FliggyCollector
     extract_js = FliggyCollector({}).extract_flights_js()
 
     # Build harness script with json.dumps for ASCII-safe embedding

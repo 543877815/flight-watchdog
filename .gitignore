@@ -19,3 +19,8 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# Node
+server/node_modules/
+server/package-lock.json
+*.txt

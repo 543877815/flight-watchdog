@@ -13,10 +13,10 @@ from pathlib import Path
 
 from data.models import RouteConfig, AppConfig
 from data.storage import init_db, insert_flights
-from backend.collectors import COLLECTOR_REGISTRY, get_collector
-from backend.analyzers.comparator import sort_by_effective_price, detect_price_changes
-from backend.notifiers.channels import send_notification
-from backend.notifiers.templates import build_daily_report
+from core.collectors import COLLECTOR_REGISTRY, get_collector
+from core.analyzers.comparator import sort_by_effective_price, detect_price_changes
+from core.notifiers.channels import send_notification
+from core.notifiers.templates import build_daily_report
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

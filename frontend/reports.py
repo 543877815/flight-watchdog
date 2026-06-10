@@ -11,8 +11,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from data.storage import query_latest, get_stats
-from backend.notifiers.templates import build_flight_table, build_booking_links
-from backend.analyzers.scorer import top_picks, effective_price
+from core.notifiers.templates import build_flight_table, build_booking_links
+from core.analyzers.scorer import top_picks, effective_price
 
 
 def show_daily_report(route_key: str):

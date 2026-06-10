@@ -51,6 +51,22 @@ class FliggyCollector(BaseCollector):
         """
         return r"""
 (function() {
+  // ---- step 0: expand all collapsed flight details ----
+  // Click all "J_Btn_FlightDetail" buttons (Fliggy's detail expander)
+  var detailBtns = document.querySelectorAll('[class*=J_Btn_FlightDetail], [class*=detail-btn], [class*=flight-detail]');
+  for (var b = 0; b < detailBtns.length; b++) {
+    try { detailBtns[b].click(); } catch(e) {}
+  }
+  // Also click plain elements whose text is exactly "航班详情"
+  var allSpans = document.querySelectorAll('span, div');
+  for (var e = 0; e < allSpans.length; e++) {
+    var el = allSpans[e];
+    var elText = (el.textContent || '').trim();
+    if (elText === '航班详情') {
+      try { el.click(); } catch(ex) {}
+    }
+  }
+
   // ---- selector detection ----
   var cards = document.querySelectorAll("[class*=J_FlightItem]:not([class*=Container])");
   if (cards.length < 5) {
@@ -60,13 +76,13 @@ class FliggyCollector(BaseCollector):
     cards = document.querySelectorAll("[class*=flight-item]");
   }
 
-  // ---- fallback: text-based card detection ----
+  // ---- fallback: text-based card detection using textContent ----
   if (cards.length < 5) {
     var allDivs = document.querySelectorAll("div");
     var candidates = [];
     for (var i = 0; i < allDivs.length; i++) {
-      var t = (allDivs[i].innerText || "").replace(/\s+/g, " ");
-      if (t.match(/\d{2}:\d{2}/) && t.match(/[¥￥含税]\s*\d{3,}/) && t.length > 50 && t.length < 600) {
+      var t = (allDivs[i].textContent || "").replace(/\s+/g, " ");
+      if (t.match(/\d{2}:\d{2}/) && t.match(/[¥￥含税]\s*\d{3,}/) && t.length > 50 && t.length < 800) {
         candidates.push(allDivs[i]);
       }
     }
@@ -74,49 +90,126 @@ class FliggyCollector(BaseCollector):
   }
 
   var results = [];
-  var seenFlightNos = {};
+  var seenKeys = {};
   var cardArray = [];
   for (var i = 0; i < cards.length; i++) { cardArray.push(cards[i]); }
   cardArray = cardArray.slice(0, 80);
 
   cardArray.forEach(function(card) {
-    var text = (card.innerText || "").replace(/\s+/g, " ");
+    // ---- use textContent to include hidden/collapsed text ----
+    var text = (card.textContent || card.innerText || "").replace(/\s+/g, " ");
     if (text.length < 40) return;
 
-    // ---- flight number ----
-    var fnMatch = text.match(/([A-Z0-9]{2}\d{3,4}[A-Z]?)/);
-    var flightNo = fnMatch ? fnMatch[1] : "";
+    // ---- price first (used as existence check) ----
+    var priceMatch = text.match(/含税[¥￥](\d{3,})/) || text.match(/[¥￥]\s*(\d{3,})/);
+    var price = priceMatch ? parseInt(priceMatch[1], 10) : 0;
+    if (!price || price < 10) return;
 
-    // Dedup: skip duplicate flight numbers within same batch
-    if (flightNo && seenFlightNos[flightNo]) return;
-    if (flightNo) seenFlightNos[flightNo] = true;
+    // ---- flight number(s) from text ----
+    var allFlightNos = [];
+    var fnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/g;
+    var fnm;
+    while ((fnm = fnRegex.exec(text)) !== null) {
+      var candidate = fnm[0];
+      if (/^\d{2}:\d{2}$/.test(candidate)) continue;
+      if (candidate.match(/^\d{4,}$/)) continue;
+      allFlightNos.push(candidate);
+    }
 
-    // ---- airline ----
-    var airline = "";
-    if (flightNo) {
-      var idx = text.indexOf(flightNo);
-      var before = text.substring(Math.max(0, idx - 15), idx);
-      var m = before.match(/([一-鿿]{2,8}(?:航空|航)?)/);
-      airline = m ? m[1] : "";
-      if (!airline) {
-        var m2 = before.match(/([A-Za-z ]{3,20})\s*$/);
-        airline = m2 ? m2[1].trim() : "";
+    // ---- flight number(s) from innerHTML (includes hidden/display:none elements) ----
+    if (allFlightNos.length === 0) {
+      var html = card.innerHTML || '';
+      var htmlFnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)/g;
+      var hfm;
+      while ((hfm = htmlFnRegex.exec(html)) !== null) {
+        var candidate = hfm[1];
+        // Exclude false positives: times, years, seat numbers
+        if (/^\d{2}:\d{2}$/.test(candidate)) continue;
+        if (/^(19|20)\d{2}$/.test(candidate)) continue; // year
+        if (allFlightNos.indexOf(candidate) === -1) {
+          allFlightNos.push(candidate);
+        }
       }
     }
 
-    // ---- times ----
+    // ---- flight number(s) from specific child elements ----
+    if (allFlightNos.length === 0) {
+      var fnEls = card.querySelectorAll('[class*=flight-no], [class*=flightNo], [class*=airline-no], [class*=fn]');
+      for (var ei = 0; ei < fnEls.length; ei++) {
+        var ft = (fnEls[ei].textContent || '').trim();
+        var ftm = ft.match(/([A-Z]{2}\d{3,4}[A-Z]?)/);
+        if (ftm && allFlightNos.indexOf(ftm[1]) === -1) {
+          allFlightNos.push(ftm[1]);
+        }
+      }
+    }
+
+    var flightNo = allFlightNos[0] || "";
+
+    // Dedup: skip duplicates
+    var dedupKey = (flightNo || price + "_" + text.substring(0,30));
+    if (seenKeys[dedupKey]) return;
+    seenKeys[dedupKey] = true;
+
+    // ---- airline: multiple strategies ----
+    var airline = "";
+
+    // Strategy 1: airline before flight number
+    if (flightNo) {
+      var idx = text.indexOf(flightNo);
+      if (idx > 0) {
+        var before = text.substring(Math.max(0, idx - 20), idx);
+        var m = before.match(/([一-鿿]{2,8}(?:航空|航)?)/);
+        airline = m ? m[1] : "";
+        if (!airline) {
+          var m2 = before.match(/([A-Za-z ]{3,20})\s*$/);
+          airline = m2 ? m2[1].trim() : "";
+        }
+      }
+    }
+
+    // Strategy 2: "XX航空 等X家航司" pattern for connecting flights
+    if (!airline) {
+      var connMatch = text.match(/([一-鿿]{2,8}(?:航空|航)?)\s*等\d+家航司/);
+      if (connMatch) {
+        airline = connMatch[1] + "(中转)";
+        // Try to find flight numbers in the expanded detail section
+        if (!flightNo) {
+          // The detail panel might have individual flight info after clicking
+          var detailFlights = [];
+          var detailFnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)/g;
+          var dfm;
+          while ((dfm = detailFnRegex.exec(text)) !== null) {
+            if (!/^\d{2}:\d{2}$/.test(dfm[1])) detailFlights.push(dfm[1]);
+          }
+          if (detailFlights.length > 0) {
+            flightNo = detailFlights[0];
+            allFlights = detailFlights.join(",");
+          }
+        }
+      }
+    }
+
+    // Strategy 3: airline name standalone in text (for international airlines)
+    if (!airline) {
+      var airMatch = text.match(/([一-鿿]{2,8}(?:航空|航))\s/);
+      airline = airMatch ? airMatch[1] : "";
+    }
+    if (!airline && flightNo) {
+      // Look at the very beginning of the card text for airline name
+      var first20 = text.substring(0, 40);
+      var am = first20.match(/([一-鿿]{2,8}(?:航空|航)?)/);
+      if (am && am[1].length >= 2 && !/[时分转机型]/.test(am[1])) {
+        airline = am[1];
+      }
+    }
+
+    // ---- times (first depart, last arrive) ----
     var times = text.match(/\d{2}:\d{2}/g) || [];
     var departTime = times[0] || "";
     var arriveTime = times.length >= 2 ? times[times.length - 1] : "";
 
-    // ---- price: domestic "¥580" or international "含税￥4664" ----
-    var priceMatch = text.match(/含税[¥￥](\d{3,})/);
-    if (!priceMatch) {
-      priceMatch = text.match(/[¥￥]\s*(\d{3,})/);
-    }
-    var price = priceMatch ? parseInt(priceMatch[1], 10) : 0;
-
-    // ---- discount (domestic only) ----
+    // ---- discount ----
     var discountMatch = text.match(/(\d+\.?\d*折)/);
     var discount = discountMatch ? discountMatch[1] : "";
 
@@ -138,19 +231,21 @@ class FliggyCollector(BaseCollector):
     var depAirport = airports[0] || "";
     var arrAirport = airports[1] || "";
 
-    // ---- punctuality (domestic) ----
+    // ---- punctuality ----
     var punctMatch = text.match(/(\d+\.?\d*%)\s*准点?/);
     var punctuality = punctMatch ? punctMatch[1] : "";
 
     // ---- stops ----
     var stops = 0;
-    var stopMatch1 = text.match(/[经停]|[中转](?!型)/);
     var stopMatch2 = text.match(/(\d+)程航班/);
     if (stopMatch2) {
-      var n = parseInt(stopMatch2[1], 10);
-      stops = n > 0 ? n - 1 : 1;
-    } else if (stopMatch1) {
+      stops = parseInt(stopMatch2[1], 10) - 1;
+    } else if (text.match(/[经停]|[中转](?!型)/) || text.match(/转\s+[一-鿿]{2,4}/)) {
       stops = 1;
+    }
+    // If we have multiple flight numbers, that indicates stops
+    if (allFlightNos.length > 1 && stops === 0) {
+      stops = allFlightNos.length - 1;
     }
 
     // ---- baggage ----
@@ -158,10 +253,11 @@ class FliggyCollector(BaseCollector):
     var baggageWeight = "";
     var baggageDetail = "";
     var bgPatterns = [
-      /(免费托运行李[^\s]{0,10})/,
+      /(免费托运行李[^\s]{0,20})/,
       /(含\d+kg行李)/i,
       /(无免费行李)/,
       /(行李额[^\s]{0,10})/,
+      /(含托运行李[^\s]{0,20})/,
     ];
     for (var j = 0; j < bgPatterns.length; j++) {
       var bm = text.match(bgPatterns[j]);
@@ -183,8 +279,8 @@ class FliggyCollector(BaseCollector):
     var links = card.querySelectorAll("a");
     for (var k = 0; k < links.length; k++) {
       var href = links[k].href || "";
-      var linkText = (links[k].innerText || "").trim();
-      if (linkText === "订票" || linkText === "预订" ||
+      var linkText = (links[k].textContent || links[k].innerText || "").trim();
+      if (linkText === "订票" || linkText === "预订" || linkText === "选择航班" ||
           href.indexOf("order") >= 0 || href.indexOf("booking") >= 0 ||
           href.indexOf("ticket") >= 0) {
         bookingUrl = href;

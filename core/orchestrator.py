@@ -99,6 +99,16 @@ try:
 
     from datetime import datetime as _dt
     now = _dt.now().isoformat()
+    # Date resolver for time+offset → full datetime
+    def _resolve(time_str, base_date):
+        import re as _re
+        if not time_str: return ""
+        m = _re.match(r"(\d{2}:\d{2})(?:\+(\d+)天)?", time_str)
+        if not m: return base_date + " " + time_str
+        offset = int(m.group(2)) if m.group(2) else 0
+        actual = _dt.strptime(base_date, "%Y-%m-%d") + __import__('datetime').timedelta(days=offset)
+        return actual.strftime("%Y-%m-%d") + " " + m.group(1)
+
     for f in flights:
         f.setdefault("platform", platform)
         f.setdefault("depart_city", depart_code)
@@ -110,6 +120,11 @@ try:
         f.setdefault("depart_time", "")
         f.setdefault("arrive_time", "")
         f.setdefault("price", 0)
+        # Resolve full datetimes
+        raw_dep = f.get("depart_time", "")
+        raw_arr = f.get("arrive_time", "")
+        f["depart_time"] = _resolve(raw_dep, travel_date)
+        f["arrive_time"] = _resolve(raw_arr, travel_date)
         f.setdefault("total_price", f.get("price", 0))
         f.setdefault("stops", 0)
         f.setdefault("free_baggage", False)

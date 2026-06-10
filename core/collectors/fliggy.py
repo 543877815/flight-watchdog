@@ -80,8 +80,9 @@ class FliggyCollector(BaseCollector):
   cardArray = cardArray.slice(0, 80);
 
   cardArray.forEach(function(card) {
-    // ---- use textContent to include hidden/collapsed text ----
+    // ---- use textContent for hidden text, innerText for visible markers (+1天 etc) ----
     var text = (card.textContent || card.innerText || "").replace(/\s+/g, " ");
+    var visibleText = (card.innerText || "").replace(/\s+/g, " ");
     if (text.length < 40) return;
 
     // ---- price first (used as existence check) ----
@@ -157,20 +158,28 @@ class FliggyCollector(BaseCollector):
       }
     }
 
-    // ---- times with day offset ----
-    // Match "HH:MM" optionally followed by "+N天"
+    // ---- times with day offset from VISIBLE text (+1天 visible, detail panel hides it) ----
     var timeMatches = [];
     var timeRegex = /(\d{2}:\d{2})(\s*\+\d+天)?/g;
     var tm;
-    while ((tm = timeRegex.exec(text)) !== null) {
+    while ((tm = timeRegex.exec(visibleText)) !== null) {
       var t = tm[1];
       if (tm[2]) t += tm[2].replace(/\s+/g, '');
       timeMatches.push(t);
     }
+    // Fallback: use full textContent if visible text had no matches
+    if (timeMatches.length === 0) {
+      var tm2;
+      while ((tm2 = timeRegex.exec(text)) !== null) {
+        var t2 = tm2[1];
+        if (tm2[2]) t2 += tm2[2].replace(/\s+/g, '');
+        timeMatches.push(t2);
+      }
+    }
     var departTime = timeMatches[0] || "";
     var arriveTime = timeMatches.length >= 2 ? timeMatches[timeMatches.length - 1] : "";
 
-    // Fallback: plain HH:MM without day offsets
+    // Last resort: plain HH:MM
     if (!departTime) {
       var times = text.match(/\d{2}:\d{2}/g) || [];
       departTime = times[0] || "";

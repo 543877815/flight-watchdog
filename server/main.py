@@ -272,6 +272,11 @@ def api_scrape(data: dict):
                 f.setdefault("price", 0); f.setdefault("total_price", f.get("price", 0))
                 f.setdefault("stops", 0); f.setdefault("free_baggage", False)
                 f.setdefault("cabin_class", "经济舱"); f.setdefault("booking_url", "")
+                # Compute full datetime from time+offset
+                dep_raw = f.get("depart_time", "")
+                arr_raw = f.get("arrive_time", "")
+                f["depart_time"] = _resolve_datetime(dep_raw, dep_date)
+                f["arrive_time"] = _resolve_datetime(arr_raw, dep_date, dep_raw)
 
             inserted = insert_flights(flights)
             duration = (datetime.now() - start).total_seconds()
@@ -344,6 +349,39 @@ try:
 finally:
     cdp("Target.closeTarget", targetId=tid)
 """
+
+def _resolve_datetime(time_str, dep_date, ref_time_str=""):
+    """Convert 'HH:MM+N天' or 'HH:MM' to 'YYYY-MM-DD HH:MM'.
+
+    Uses explicit +N天 offset if present, otherwise heuristics:
+    - If arrival HH:MM < departure HH:MM and the time difference is < 12h,
+      it's likely a next-day arrival (crossed midnight).
+    - For HKG->MEL long-haul (~9h), this catches overnight flights.
+    """
+    import re
+    if not time_str:
+        return ""
+    m = re.match(r"(\d{2}:\d{2})(?:\+(\d+)天)?", time_str)
+    if not m:
+        return time_str
+    hhmm = m.group(1)
+    offset = int(m.group(2)) if m.group(2) else 0
+
+    if offset == 0 and ref_time_str:
+        ref_m = re.match(r"(\d{2}:\d{2})", ref_time_str)
+        if ref_m:
+            dep_mins = int(ref_m.group(1)[:2]) * 60 + int(ref_m.group(1)[3:])
+            arr_mins = int(hhmm[:2]) * 60 + int(hhmm[3:])
+            diff = (arr_mins - dep_mins) % (24 * 60)
+            if diff > 0 and diff < 12 * 60 and arr_mins < dep_mins:
+                offset = 1
+
+    try:
+        base = datetime.strptime(dep_date, "%Y-%m-%d")
+        actual = base + __import__('datetime').timedelta(days=offset)
+        return actual.strftime("%Y-%m-%d") + " " + hhmm
+    except ValueError:
+        return dep_date + " " + hhmm
 
 def _find_browser_harness():
     import shutil

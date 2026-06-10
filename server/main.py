@@ -272,11 +272,15 @@ def api_scrape(data: dict):
                 f.setdefault("price", 0); f.setdefault("total_price", f.get("price", 0))
                 f.setdefault("stops", 0); f.setdefault("free_baggage", False)
                 f.setdefault("cabin_class", "经济舱"); f.setdefault("booking_url", "")
-                # Compute full datetime from time+offset
+                # Compute full datetime: use duration + day_offset for accurate arrival date
                 dep_raw = f.get("depart_time", "")
                 arr_raw = f.get("arrive_time", "")
+                dur_min = f.get("duration_minutes", 0)
+                day_off = f.get("day_offset", 0)
                 f["depart_time"] = _resolve_datetime(dep_raw, dep_date)
-                f["arrive_time"] = _resolve_datetime(arr_raw, dep_date, dep_raw)
+                f["arrive_time"] = _resolve_datetime(arr_raw, dep_date, dep_raw,
+                                                      duration_minutes=dur_min,
+                                                      explicit_day_offset=day_off)
 
             inserted = insert_flights(flights)
             duration = (datetime.now() - start).total_seconds()
@@ -350,13 +354,14 @@ finally:
     cdp("Target.closeTarget", targetId=tid)
 """
 
-def _resolve_datetime(time_str, dep_date, ref_time_str=""):
-    """Convert 'HH:MM+N天' or 'HH:MM' to 'YYYY-MM-DD HH:MM'.
+def _resolve_datetime(time_str, dep_date, ref_time_str="",
+                      duration_minutes=0, explicit_day_offset=0):
+    """Convert 'HH:MM' to 'YYYY-MM-DD HH:MM' using departure date + duration.
 
-    Uses explicit +N天 offset if present, otherwise heuristics:
-    - If arrival HH:MM < departure HH:MM and the time difference is < 12h,
-      it's likely a next-day arrival (crossed midnight).
-    - For HKG->MEL long-haul (~9h), this catches overnight flights.
+    Priority:
+    1. explicit_day_offset from page (+N天 marker in DOM)
+    2. duration_minutes: dep_date + dep_time + duration → exact arrival date
+    3. Heuristic: if arr < dep and diff < 12h → next day
     """
     import re
     if not time_str:
@@ -367,7 +372,20 @@ def _resolve_datetime(time_str, dep_date, ref_time_str=""):
     hhmm = m.group(1)
     offset = int(m.group(2)) if m.group(2) else 0
 
-    if offset == 0 and ref_time_str:
+    # Priority 1: explicit day offset from page
+    if explicit_day_offset > 0:
+        offset = explicit_day_offset
+    # Priority 2: compute from duration
+    elif duration_minutes > 0 and ref_time_str:
+        ref_m = re.match(r"(\d{2}:\d{2})", ref_time_str)
+        if ref_m:
+            dep_h = int(ref_m.group(1)[:2])
+            dep_m = int(ref_m.group(1)[3:])
+            dep_total = dep_h * 60 + dep_m
+            arr_total = dep_total + duration_minutes
+            offset = arr_total // (24 * 60)  # how many days later
+    # Priority 3: heuristic
+    elif offset == 0 and ref_time_str:
         ref_m = re.match(r"(\d{2}:\d{2})", ref_time_str)
         if ref_m:
             dep_mins = int(ref_m.group(1)[:2]) * 60 + int(ref_m.group(1)[3:])

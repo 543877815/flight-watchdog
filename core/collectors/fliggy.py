@@ -194,9 +194,40 @@ class FliggyCollector(BaseCollector):
     var acMatch = text.match(/([大中小]型机)\s*(\d{3})?/);
     var aircraft = acMatch ? acMatch[0] : "";
 
-    // ---- duration ----
-    var durMatch = text.match(/(约?\d+小时\d{0,2}分?)/);
-    var duration = durMatch ? durMatch[1] : "";
+    // ---- duration (in minutes, for accurate date computation) ----
+    var duration = "";
+    var durationMinutes = 0;
+    // Try aria-label first
+    var durEl = card.querySelector('[aria-label*="飞行时间"]');
+    if (durEl) {
+      var durLabel = durEl.getAttribute("aria-label") || "";
+      var durMatch = durLabel.match(/(\d+)时(\d+)?分?/);
+      if (durMatch) {
+        var h = parseInt(durMatch[1], 10) || 0;
+        var m = parseInt(durMatch[2], 10) || 0;
+        durationMinutes = h * 60 + m;
+        duration = h + "h" + (m > 0 ? m + "m" : "");
+      }
+    }
+    // Fallback to text regex
+    if (!duration) {
+      var durMatch = text.match(/(约?\d+小时\d{0,2}分?)/);
+      if (durMatch) {
+        duration = durMatch[1];
+        var dm2 = durMatch[1].match(/(\d+)小?时(\d+)?分?/);
+        if (dm2) {
+          durationMinutes = (parseInt(dm2[1],10)||0) * 60 + (parseInt(dm2[2],10)||0);
+        }
+      }
+    }
+    // Also check for "+N天" marker on arrival time
+    var nextDayEl = card.querySelector('[data-testid="next-day-tip"]');
+    var dayOffset = 0;
+    if (nextDayEl) {
+      var ndText = (nextDayEl.textContent || "").trim();
+      var ndMatch = ndText.match(/\+(\d+)天/);
+      if (ndMatch) dayOffset = parseInt(ndMatch[1], 10);
+    }
 
     // ---- airports ----
     var apPattern = /([一-鿿]{2,6}国际机场T?\d?)/g;
@@ -299,6 +330,8 @@ class FliggyCollector(BaseCollector):
       discount: discount,
       aircraft: aircraft,
       duration: duration,
+      duration_minutes: durationMinutes,
+      day_offset: dayOffset,
       dep_airport: depAirport,
       arr_airport: arrAirport,
       punctuality: punctuality,

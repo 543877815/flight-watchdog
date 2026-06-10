@@ -1,0 +1,361 @@
+"""Flight Data API Server (FastAPI).
+
+Zero external deps beyond FastAPI + uvicorn. Direct imports from data/ and core/.
+
+Usage:
+    python server/main.py                    # → http://localhost:8080
+    uvicorn server.main:app --port 8080      # production
+"""
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from data.storage import init_db, query_latest, get_stats, get_connection
+from data.config import ConfigManager
+from data.models import RouteConfig
+
+app = FastAPI(title="Flight Price Monitor", version="1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+WEB_ROOT = PROJECT_ROOT / "web"
+init_db()
+
+# ── Static (web dashboard) ────────────────────────────
+
+@app.get("/")
+async def root():
+    return FileResponse(WEB_ROOT / "index.html")
+
+# Mount static after explicit routes
+if WEB_ROOT.exists():
+    app.mount("/web", StaticFiles(directory=str(WEB_ROOT)), name="web")
+
+
+# ── Health ────────────────────────────────────────────
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "time": datetime.now().isoformat()}
+
+
+# ── Routes ────────────────────────────────────────────
+
+@app.get("/api/routes")
+def api_routes():
+    config = ConfigManager().load()
+    return [
+        {
+            "key": r.route_key,
+            "depart": r.depart, "arrive": r.arrive,
+            "departCode": r.depart_code, "arriveCode": r.arrive_code,
+            "type": r.type,
+        }
+        for r in config.routes
+    ]
+
+
+# ── Platforms ─────────────────────────────────────────
+
+@app.get("/api/platforms")
+def api_platforms():
+    from core.collectors import COLLECTOR_REGISTRY
+    return list(COLLECTOR_REGISTRY.keys())
+
+
+# ── Flights ───────────────────────────────────────────
+
+@app.get("/api/flights/{route_key}")
+def api_flights(
+    route_key: str,
+    limit: int = Query(100),
+    offset: int = Query(0),
+    platform: str = Query(None),
+    directOnly: bool = Query(False),
+    baggageOnly: bool = Query(False),
+    sortBy: str = Query("price"),
+):
+    conn = get_connection()
+    latest = conn.execute(
+        "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+        (route_key,),
+    ).fetchone()
+
+    if not latest:
+        conn.close()
+        return {"routeKey": route_key, "total": 0, "flights": []}
+
+    where = "WHERE route_key = ? AND fetched_at = ?"
+    params = [route_key, latest["fetched_at"]]
+
+    if platform:
+        where += " AND platform = ?"
+        params.append(platform)
+    if directOnly:
+        where += " AND stops = 0 AND flight_no != ''"
+    if baggageOnly:
+        where += " AND free_baggage = 1"
+
+    sort_map = {
+        "price": "total_price ASC",
+        "effective_price": "CASE WHEN free_baggage THEN total_price ELSE total_price + 300 END ASC",
+        "depart_time": "depart_time ASC",
+        "airline": "airline ASC",
+    }
+    order = sort_map.get(sortBy, "total_price ASC")
+
+    total = conn.execute(f"SELECT COUNT(*) as n FROM flight_prices {where}", params).fetchone()["n"]
+    flights = conn.execute(
+        f"SELECT * FROM flight_prices {where} ORDER BY {order} LIMIT ? OFFSET ?",
+        params + [limit, offset],
+    ).fetchall()
+    conn.close()
+
+    return {
+        "routeKey": route_key,
+        "total": total,
+        "filters": {"platform": platform, "directOnly": directOnly, "baggageOnly": baggageOnly},
+        "flights": [dict(f) for f in flights],
+    }
+
+
+# ── Trend ─────────────────────────────────────────────
+
+@app.get("/api/flights/{route_key}/trend")
+def api_trend(route_key: str, days: int = Query(30)):
+    conn = get_connection()
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = conn.execute("""
+        SELECT DATE(fetched_at) as day,
+               MIN(total_price) as min_price, AVG(total_price) as avg_price,
+               MAX(total_price) as max_price, COUNT(*) as count,
+               SUM(CASE WHEN free_baggage THEN 1 ELSE 0 END) as with_baggage,
+               SUM(CASE WHEN stops=0 THEN 1 ELSE 0 END) as direct_count
+        FROM flight_prices WHERE route_key=? AND fetched_at>=?
+        GROUP BY day ORDER BY day
+    """, (route_key, cutoff)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+# ── Stats ─────────────────────────────────────────────
+
+@app.get("/api/stats/{route_key}")
+def api_stats(route_key: str, days: int = Query(30)):
+    conn = get_connection()
+    latest = conn.execute(
+        "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+        (route_key,),
+    ).fetchone()
+
+    if not latest:
+        conn.close()
+        return {"count": 0, "min_price": None, "avg_price": None, "max_price": None,
+                "with_baggage": 0, "without_baggage": 0, "airlines": []}
+
+    batch = conn.execute("""
+        SELECT MIN(total_price) as min_price, AVG(total_price) as avg_price,
+               MAX(total_price) as max_price, COUNT(*) as count,
+               SUM(CASE WHEN free_baggage THEN 1 ELSE 0 END) as with_baggage,
+               SUM(CASE WHEN free_baggage=0 THEN 1 ELSE 0 END) as without_baggage
+        FROM flight_prices WHERE route_key=? AND fetched_at=?
+    """, (route_key, latest["fetched_at"])).fetchone()
+
+    airlines = conn.execute("""
+        SELECT airline, COUNT(*) as count, MIN(total_price) as min_price,
+               AVG(total_price) as avg_price
+        FROM flight_prices WHERE route_key=? AND fetched_at=? AND airline!=''
+        GROUP BY airline ORDER BY count DESC LIMIT 15
+    """, (route_key, latest["fetched_at"])).fetchall()
+    conn.close()
+
+    return {**dict(batch), "airlines": [dict(a) for a in airlines]}
+
+
+# ── Compare ───────────────────────────────────────────
+
+@app.get("/api/compare/{route_key}")
+def api_compare(route_key: str):
+    conn = get_connection()
+    latest = conn.execute(
+        "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+        (route_key,),
+    ).fetchone()
+
+    if not latest:
+        conn.close()
+        return {"platforms": [], "best": None}
+
+    platforms = conn.execute("""
+        SELECT platform, COUNT(*) as count, MIN(total_price) as min_price,
+               AVG(total_price) as avg_price,
+               ROUND(SUM(CASE WHEN free_baggage THEN 1 ELSE 0 END)*100.0/COUNT(*),1) as baggage_rate,
+               SUM(CASE WHEN stops=0 THEN 1 ELSE 0 END) as direct_count
+        FROM flight_prices WHERE route_key=? AND fetched_at=?
+        GROUP BY platform ORDER BY min_price
+    """, (route_key, latest["fetched_at"])).fetchall()
+    conn.close()
+
+    pf_list = [dict(p) for p in platforms]
+    return {"platforms": pf_list, "best": pf_list[0] if pf_list else None}
+
+
+# ── Scrape ────────────────────────────────────────────
+
+@app.post("/api/scrape")
+def api_scrape(data: dict):
+    depart = data.get("depart", "").strip()
+    arrive = data.get("arrive", "").strip()
+    dep_date = data.get("depDate", "")
+    return_date = data.get("returnDate") or None
+    platform = data.get("platform", "fliggy")
+
+    if not depart or not arrive or not dep_date:
+        return JSONResponse({"error": "Missing fields: depart, arrive, depDate"}, 400)
+
+    from data.cities import resolve_city, get_city_name, is_domestic_route
+    from core.collectors.fliggy import FliggyCollector
+    from data.storage import insert_flights
+    import subprocess as sp
+
+    dep_code = resolve_city(depart)
+    arr_code = resolve_city(arrive)
+    route_type = "international" if not is_domestic_route(dep_code, arr_code) else "domestic"
+    route_key = f"{dep_code}-{arr_code}"
+
+    collector = FliggyCollector({})
+    url = collector.build_search_url(RouteConfig(
+        depart=get_city_name(dep_code), arrive=get_city_name(arr_code),
+        depart_code=dep_code, arrive_code=arr_code,
+        type=route_type, travel_date=dep_date, return_date=return_date,
+    ))
+
+    extract_js = collector.extract_flights_js()
+    start = datetime.now()
+
+    # Build + execute harness script
+    harness = _build_harness_script(url, extract_js, platform, dep_code, arr_code, route_key)
+    bh = _find_browser_harness()
+
+    try:
+        result = sp.run(
+            [sys.executable, bh] if bh.endswith(".py") else [bh],
+            input=harness, capture_output=True, text=True, timeout=90,
+            cwd=str(PROJECT_ROOT), encoding="utf-8",
+        )
+        flights = _parse_harness_output(result.stdout)
+        if flights:
+            for f in flights:
+                f.setdefault("platform", platform)
+                f.setdefault("depart_city", dep_code)
+                f.setdefault("arrive_city", arr_code)
+                f.setdefault("route_key", route_key)
+                f.setdefault("fetched_at", datetime.now().isoformat())
+                f.setdefault("airline", ""); f.setdefault("flight_no", "")
+                f.setdefault("depart_time", ""); f.setdefault("arrive_time", "")
+                f.setdefault("price", 0); f.setdefault("total_price", f.get("price", 0))
+                f.setdefault("stops", 0); f.setdefault("free_baggage", False)
+                f.setdefault("cabin_class", "经济舱"); f.setdefault("booking_url", "")
+
+            inserted = insert_flights(flights)
+            duration = (datetime.now() - start).total_seconds()
+            return {
+                "success": True, "platform": platform,
+                "flightCount": len(flights), "inserted": inserted,
+                "durationS": round(duration, 1), "url": url,
+                "flights": flights[:10],
+            }
+        else:
+            return {"success": False, "platform": platform,
+                    "flightCount": 0, "error": "No flights extracted",
+                    "stderr": result.stderr[-300:] if result.stderr else ""}
+    except sp.TimeoutExpired:
+        return {"success": False, "platform": platform,
+                "flightCount": 0, "error": "Timeout (90s)"}
+    except Exception as e:
+        return {"success": False, "platform": platform,
+                "flightCount": 0, "error": str(e)}
+
+
+def _build_harness_script(url, extract_js, platform, dep_code, arr_code, route_key):
+    return f"""
+search_url = {json.dumps(url)}
+extract_js = {json.dumps(extract_js)}
+platform = {json.dumps(platform)}
+dep_code = {json.dumps(dep_code)}
+arr_code = {json.dumps(arr_code)}
+route_key = {json.dumps(route_key)}
+
+tid = new_tab(search_url)
+try:
+    wait_for_load(timeout=30)
+    import time
+    time.sleep(12)
+
+    result = js(extract_js)
+    import json as _json
+    if isinstance(result, str):
+        flights = _json.loads(result)
+    else:
+        flights = result if isinstance(result, list) else []
+    now = __import__('datetime').datetime.now().isoformat()
+    for f in flights:
+        f.setdefault("platform", platform)
+        f.setdefault("depart_city", dep_code)
+        f.setdefault("arrive_city", arr_code)
+        f.setdefault("route_key", route_key)
+        f.setdefault("fetched_at", now)
+    print(_json.dumps(flights, ensure_ascii=False))
+finally:
+    cdp("Target.closeTarget", targetId=tid)
+"""
+
+def _find_browser_harness():
+    import shutil
+    path = shutil.which("browser-harness")
+    if path: return path
+    for p in [r"D:\jupyter_notebook\browser-harness\src\browser_harness\run.py"]:
+        if os.path.exists(p): return p
+    return "browser-harness"
+
+def _parse_harness_output(stdout):
+    if not stdout: return []
+    json_start = stdout.rfind("[")
+    json_end = stdout.rfind("]")
+    if json_start == -1 or json_end == -1: return []
+    try:
+        return json.loads(stdout[json_start:json_end + 1])
+    except json.JSONDecodeError:
+        return []
+
+
+# ── Entry point ───────────────────────────────────────
+
+if __name__ == "__main__":
+    import uvicorn
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--host", default="0.0.0.0")
+    args = parser.parse_args()
+
+    print(f"\n  Flight Price Monitor (FastAPI)")
+    print(f"  http://localhost:{args.port}")
+    print(f"  http://localhost:{args.port}/docs  (OpenAPI)\n")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")

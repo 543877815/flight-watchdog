@@ -1,0 +1,237 @@
+"""SQLite 数据库操作层 — 建表、CRUD、历史价格查询。"""
+
+import json
+import sqlite3
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Optional
+
+
+DB_PATH = Path(__file__).resolve().parent / "data" / "flights.db"
+
+
+def _dict_factory(cursor, row):
+    """让 sqlite3 返回 dict 而非 tuple。"""
+    return {col[0]: row[idx] for idx, col in enumerate(cursor.description)}
+
+
+def get_connection() -> sqlite3.Connection:
+    """获取数据库连接，自动创建 data 目录。"""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.row_factory = _dict_factory
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db():
+    """建表（幂等）。"""
+    conn = get_connection()
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS flight_prices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            platform TEXT NOT NULL,
+            airline TEXT,
+            flight_no TEXT NOT NULL,
+            depart_city TEXT NOT NULL,
+            arrive_city TEXT NOT NULL,
+            depart_time TEXT NOT NULL,
+            arrive_time TEXT NOT NULL,
+            price REAL NOT NULL,
+            tax REAL,
+            total_price REAL NOT NULL,
+            stops INTEGER DEFAULT 0,
+            stop_cities TEXT,
+            free_baggage INTEGER DEFAULT 0,
+            baggage_weight TEXT,
+            baggage_detail TEXT,
+            cabin_class TEXT DEFAULT '经济舱',
+            booking_url TEXT,
+            fetched_at TEXT NOT NULL,
+            route_key TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_route_time
+            ON flight_prices(route_key, fetched_at);
+        CREATE INDEX IF NOT EXISTS idx_platform
+            ON flight_prices(platform);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_dedup
+            ON flight_prices(platform, flight_no, depart_time, fetched_at);
+    """)
+    conn.commit()
+    conn.close()
+
+
+def insert_flights(flights: list[dict]) -> int:
+    """批量插入航班数据（已存在则忽略）。返回实际插入数。"""
+    if not flights:
+        return 0
+    conn = get_connection()
+    count = 0
+    for f in flights:
+        try:
+            conn.execute("""
+                INSERT OR IGNORE INTO flight_prices
+                    (platform, airline, flight_no, depart_city, arrive_city,
+                     depart_time, arrive_time, price, tax, total_price,
+                     stops, stop_cities, free_baggage, baggage_weight,
+                     baggage_detail, cabin_class, booking_url,
+                     fetched_at, route_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                f["platform"], f.get("airline"), f["flight_no"],
+                f["depart_city"], f["arrive_city"],
+                f["depart_time"], f["arrive_time"],
+                f["price"], f.get("tax"), f["total_price"],
+                f.get("stops", 0),
+                json.dumps(f.get("stop_cities", []), ensure_ascii=False) if f.get("stop_cities") else None,
+                int(f.get("free_baggage", False)),
+                f.get("baggage_weight"), f.get("baggage_detail"),
+                f.get("cabin_class", "经济舱"), f.get("booking_url"),
+                f["fetched_at"], f["route_key"],
+            ))
+            if conn.execute("SELECT changes()").fetchone()["changes()"] > 0:
+                count += 1
+        except Exception:
+            continue
+    conn.commit()
+    conn.close()
+    return count
+
+
+def query_latest(route_key: str, limit: int = 30) -> list[dict]:
+    """查询某条航线的最新航班数据。"""
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT * FROM flight_prices
+        WHERE route_key = ?
+        ORDER BY fetched_at DESC, total_price ASC
+        LIMIT ?
+    """, (route_key, limit)).fetchall()
+    conn.close()
+    return rows
+
+
+def query_price_history(flight_no: str, route_key: str, days: int = 30) -> list[dict]:
+    """查询某航班的历史价格（最近N天）。"""
+    conn = get_connection()
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+    rows = conn.execute("""
+        SELECT fetched_at, price, total_price, platform
+        FROM flight_prices
+        WHERE flight_no = ? AND route_key = ? AND fetched_at >= ?
+        ORDER BY fetched_at DESC
+    """, (flight_no, route_key, cutoff)).fetchall()
+    conn.close()
+    return rows
+
+
+def get_previous_price(flight_no: str, route_key: str, platform: str) -> Optional[float]:
+    """获取某航班上一次抓取的总价，用于降价检测。"""
+    conn = get_connection()
+    row = conn.execute("""
+        SELECT total_price FROM flight_prices
+        WHERE flight_no = ? AND route_key = ? AND platform = ?
+        ORDER BY fetched_at DESC
+        LIMIT 1 OFFSET 1
+    """, (flight_no, route_key, platform)).fetchone()
+    conn.close()
+    return row["total_price"] if row else None
+
+
+def query_flight_detail(flight_id: int) -> Optional[dict]:
+    """查询单条航班记录的完整信息（用于下单参考）。"""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM flight_prices WHERE id = ?", (flight_id,)
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def query_flights_for_booking(
+    route_key: str,
+    min_baggage: bool = True,
+    max_stops: int = 1,
+    sort_by: str = "total_price",
+) -> list[dict]:
+    """查询适合下单的航班（最新批次）。
+
+    min_baggage: True 时优先返回有免费行李额的航班
+    max_stops: 最大经停次数
+    """
+    conn = get_connection()
+    # 获取最新批次的 fetched_at
+    latest_time = conn.execute("""
+        SELECT fetched_at FROM flight_prices
+        WHERE route_key = ?
+        ORDER BY fetched_at DESC LIMIT 1
+    """, (route_key,)).fetchone()
+
+    if not latest_time:
+        conn.close()
+        return []
+
+    rows = conn.execute("""
+        SELECT * FROM flight_prices
+        WHERE route_key = ?
+          AND fetched_at = ?
+          AND stops <= ?
+        ORDER BY
+            CASE WHEN ? AND free_baggage = 0 THEN 1 ELSE 0 END,
+            {}
+        LIMIT 50
+    """.format(sort_by), (route_key, latest_time["fetched_at"], max_stops, min_baggage)).fetchall()
+    conn.close()
+    return rows
+
+
+def get_cheapest_with_baggage(route_key: str) -> Optional[dict]:
+    """找某航线最新批次中有免费行李额的最低价航班。"""
+    conn = get_connection()
+    latest_time = conn.execute("""
+        SELECT fetched_at FROM flight_prices
+        WHERE route_key = ?
+        ORDER BY fetched_at DESC LIMIT 1
+    """, (route_key,)).fetchone()
+
+    if not latest_time:
+        conn.close()
+        return None
+
+    row = conn.execute("""
+        SELECT * FROM flight_prices
+        WHERE route_key = ?
+          AND fetched_at = ?
+          AND free_baggage = 1
+        ORDER BY total_price ASC
+        LIMIT 1
+    """, (route_key, latest_time["fetched_at"])).fetchone()
+    conn.close()
+    return row
+
+
+def get_stats(route_key: str, days: int = 7) -> dict:
+    """航线价格统计：最低/最高/平均/当前趋势。"""
+    conn = get_connection()
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+    rows = conn.execute("""
+        SELECT total_price, fetched_at, platform, free_baggage
+        FROM flight_prices
+        WHERE route_key = ? AND fetched_at >= ?
+        ORDER BY total_price ASC
+    """, (route_key, cutoff)).fetchall()
+    conn.close()
+    if not rows:
+        return {"count": 0}
+    prices = [r["total_price"] for r in rows]
+    return {
+        "count": len(rows),
+        "min_price": min(prices),
+        "max_price": max(prices),
+        "avg_price": sum(prices) / len(prices),
+        "cheapest": rows[0],
+        "with_baggage": sum(1 for r in rows if r["free_baggage"]),
+        "without_baggage": sum(1 for r in rows if not r["free_baggage"]),
+    }

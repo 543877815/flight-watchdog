@@ -1,0 +1,57 @@
+# 机票价格监控配置
+# ==================
+
+# 监控航线
+routes:
+  - depart: "上海"
+    arrive: "北京"
+    depart_code: "SHA"
+    arrive_code: "BJS"
+    type: domestic
+  - depart: "上海"
+    arrive: "东京"
+    depart_code: "SHA"
+    arrive_code: "TYO"
+    type: international
+
+# 搜索日期范围（从今天起的天数偏移）
+date_range:
+  start_offset: 3
+  end_offset: 30
+
+# 启用的平台
+platforms:
+  - fliggy
+  - qunar
+  - ctrip
+
+# 微信推送配置（双通道互备）
+notification:
+  serverchan_key: "${SERVERCHAN_KEY}"
+  pushplus_token: "${PUSHPLUS_TOKEN}"
+  only_show_best: 10
+  fallback: true
+
+# 降价提醒配置
+price_alert:
+  enabled: true
+  drop_threshold_pct: 10   # 较上次降幅超过10%时提醒
+  target_prices:            # 目标价，低于此价时提醒
+    "SHA-BJS": 600
+    "SHA-TYO": 1500
+
+# 行李额评估
+baggage:
+  checked_baggage_cost_estimate: 300  # 假设自购20kg托运≈¥300（用于计算含行李真实价）
+
+# 航班偏好
+preferences:
+  avoid_red_eye: true       # 排除红眼航班 (23:00-06:00)
+  max_stops: 1              # 最多经停次数
+  max_duration_hours: 24    # 最长飞行时间
+
+# 浏览器配置
+browser:
+  bu_name: "default"
+  wait_timeout: 30
+  page_load_wait: 8         # 页面加载后额外等待秒数（等待 XHR）

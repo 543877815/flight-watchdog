@@ -101,6 +101,7 @@ a.book-link:hover{text-decoration:underline}
   <!-- Charts -->
   <div class="charts">
     <div class="chart-box"><h3>Price Trend (30 days)</h3><div class="chart" id="trendChart"></div></div>
+    <div class="chart-box"><h3>Departure Time Distribution</h3><div class="chart" id="timeChart"></div></div>
     <div class="chart-box"><h3>Cross-Platform Comparison</h3><div class="chart" id="compareChart"></div></div>
   </div>
 
@@ -111,6 +112,13 @@ a.book-link:hover{text-decoration:underline}
       <select id="fPlatform" onchange="loadFlights()"><option value="">All Platforms</option></select>
       <label><input type="checkbox" id="fDirect" onchange="loadFlights()"> Direct only</label>
       <label><input type="checkbox" id="fBaggage" onchange="loadFlights()"> With baggage</label>
+      <select id="fTime" onchange="loadFlights()">
+        <option value="">All times</option>
+        <option value="0-6">Night (00:00-06:00)</option>
+        <option value="6-12">Morning (06:00-12:00)</option>
+        <option value="12-18">Afternoon (12:00-18:00)</option>
+        <option value="18-24">Evening (18:00-24:00)</option>
+      </select>
       <select id="fSort" onchange="loadFlights()">
         <option value="price">Price (lowest)</option>
         <option value="effective_price">Effective Price (with baggage)</option>
@@ -126,11 +134,12 @@ a.book-link:hover{text-decoration:underline}
 <script>
 const API = '';
 let currentRoute = '';
-let trendChart, compareChart;
+let trendChart, compareChart, timeChart;
 
 function initCharts() {
   trendChart = echarts.init(document.getElementById('trendChart'));
   compareChart = echarts.init(document.getElementById('compareChart'));
+  timeChart = echarts.init(document.getElementById('timeChart'));
 }
 
 async function init() {
@@ -155,6 +164,8 @@ async function loadAll() {
   currentRoute = document.getElementById('routeSelect').value;
   if(!currentRoute) return;
   await Promise.all([loadStats(), loadTrend(), loadCompare(), loadFlights()]);
+  // Load time chart with full flight data
+  await loadTimeChart();
 }
 
 async function loadStats(){
@@ -188,6 +199,47 @@ async function loadTrend(){
   }catch(e){}
 }
 
+async function loadTimeChart(){
+  try{
+    const data=await fetch(API+`/api/flights/${currentRoute}?limit=300`).then(r=>r.json());
+    const flights=data.flights||[];
+    if(!flights.length){timeChart.setOption({title:{text:'No data',left:'center',top:'center',textStyle:{fontSize:13,color:'#999'}}});return}
+
+    // Group by 2-hour departure windows
+    const bins={};
+    for(let h=0;h<24;h+=2){
+      const label=h.toString().padStart(2,'0')+':00-'+(h+2).toString().padStart(2,'0')+':00';
+      bins[label]={direct:0,connecting:0,minPrice:Infinity};
+    }
+    flights.forEach(f=>{
+      const dep=f.depart_time||'';
+      const hh=parseInt(dep.substring(11,13))||0;
+      const bin=Math.floor(hh/2)*2;
+      const label=bin.toString().padStart(2,'0')+':00-'+(bin+2).toString().padStart(2,'0')+':00';
+      if(bins[label]){
+        if(f.stops===0) bins[label].direct++; else bins[label].connecting++;
+        if(f.total_price<bins[label].minPrice) bins[label].minPrice=f.total_price;
+      }
+    });
+
+    const labels=Object.keys(bins);
+    const directData=labels.map(l=>bins[l].direct);
+    const connData=labels.map(l=>bins[l].connecting);
+
+    timeChart.setOption({
+      tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},
+      legend:{data:['Direct','Connecting'],bottom:0},
+      grid:{left:50,right:20,top:10,bottom:30},
+      xAxis:{type:'category',data:labels,axisLabel:{rotate:45,fontSize:10}},
+      yAxis:{type:'value',name:'Flights'},
+      series:[
+        {name:'Direct',type:'bar',stack:'total',data:directData,itemStyle:{color:'#059669'},label:{show:true,position:'inside',fontSize:10,formatter:p=>p.value>0?p.value:''}},
+        {name:'Connecting',type:'bar',stack:'total',data:connData,itemStyle:{color:'#93c5fd'},label:{show:true,position:'inside',fontSize:10,formatter:p=>p.value>0?p.value:''}},
+      ]
+    });
+  }catch(e){}
+}
+
 async function loadCompare(){
   try{
     const data=await fetch(API+`/api/compare/${currentRoute}`).then(r=>r.json());
@@ -209,13 +261,24 @@ async function loadCompare(){
 
 async function loadFlights(){
   try{
-    const params=new URLSearchParams({limit:200,sortBy:document.getElementById('fSort').value});
+    const params=new URLSearchParams({limit:300,sortBy:document.getElementById('fSort').value});
     const pf=document.getElementById('fPlatform').value;
     if(pf)params.set('platform',pf);
     if(document.getElementById('fDirect').checked)params.set('directOnly','true');
     if(document.getElementById('fBaggage').checked)params.set('baggageOnly','true');
     const data=await fetch(API+`/api/flights/${currentRoute}?${params}`).then(r=>r.json());
-    const flights=data.flights||[];
+    let flights=data.flights||[];
+
+    // Client-side time filter
+    const timeFilter=document.getElementById('fTime').value;
+    if(timeFilter){
+      const [h0,h1]=timeFilter.split('-').map(Number);
+      flights=flights.filter(f=>{
+        const hh=parseInt((f.depart_time||'').substring(11,13))||0;
+        return hh>=h0&&hh<h1;
+      });
+    }
+
     document.getElementById('flightCount').textContent=`${flights.length} flights`;
     if(!flights.length){document.getElementById('flightTable').innerHTML='<div class="empty">No flights found. Try scraping first.</div>';return}
     const direct=flights.filter(f=>f.stops===0&&f.flight_no);
@@ -265,7 +328,7 @@ async function doScrape(){
 }
 
 function showEmpty(msg){document.getElementById('flightTable').innerHTML=`<div class="empty">${msg}</div>`}
-window.addEventListener('resize',()=>{trendChart&&trendChart.resize();compareChart&&compareChart.resize()});
+window.addEventListener('resize',()=>{trendChart&&trendChart.resize();compareChart&&compareChart.resize();timeChart&&timeChart.resize()});
 init();
 </script>
 </body>

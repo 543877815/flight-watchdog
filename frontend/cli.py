@@ -156,13 +156,16 @@ def cmd_quick(depart: str, arrive: str, dep_date: str, ret_date: str = None):
     print(f"[quick]   URL: {url}")
 
     print("\n[quick] Launching browser-harness...\n")
-    _run_quick_harness(url)
+    _run_quick_harness(url, dep_code, arr_code, route.route_key, dep_date)
 
 
-def _run_quick_harness(url: str):
-    """Execute a single browser-harness query and display results inline."""
-    import json, subprocess, sys, tempfile
+def _run_quick_harness(url: str, dep_code: str = "", arr_code: str = "",
+                       route_key: str = "", dep_date: str = ""):
+    """Execute a single browser-harness query, store in DB, and display results."""
+    import json, subprocess, sys
     from pathlib import Path
+    from datetime import datetime as dt
+    import re
 
     project_root = Path(__file__).resolve().parent.parent
 
@@ -170,7 +173,7 @@ def _run_quick_harness(url: str):
     from core.collectors.fliggy import FliggyCollector
     extract_js = FliggyCollector({}).extract_flights_js()
 
-    # Build harness script with json.dumps for ASCII-safe embedding
+    # Build harness script — include click+wait for detail panels, same as pipeline
     harness = f"""
 search_url = {json.dumps(url)}
 extract_js = {json.dumps(extract_js)}
@@ -179,8 +182,24 @@ tid = new_tab(search_url)
 try:
     wait_for_load(timeout=30)
     import time
-    time.sleep(12)
+    time.sleep(10)
 
+    # Phase 1: expand detail panels
+    click_js = '\\n'.join([
+        '(function(){{',
+        'var btns=document.querySelectorAll("[class*=J_Btn_FlightDetail]");',
+        'for(var i=0;i<btns.length;i++){{try{{btns[i].click()}}catch(e){{}}}}',
+        'var spans=document.querySelectorAll("span");',
+        'for(var j=0;j<spans.length;j++){{',
+        'if((spans[j].textContent||"").trim()==="\\\\u822a\\\\u73ed\\\\u8be6\\\\u60c5"){{',
+        'try{{spans[j].click()}}catch(e){{}}}}}}',
+        'return btns.length;',
+        '}})()'
+    ])
+    js(click_js)
+    time.sleep(4)
+
+    # Phase 2: extract
     result = js(extract_js)
     import json as _json
     if isinstance(result, str):
@@ -189,22 +208,25 @@ try:
         flights = result if isinstance(result, list) else []
 
     print("FLIGHTS_COUNT:" + str(len(flights)))
-    print(_json.dumps(flights[:50], ensure_ascii=False, indent=2))
+    print(_json.dumps(flights, ensure_ascii=False))
 finally:
     cdp("Target.closeTarget", targetId=tid)
 """
-    # Write to temp file (BOM-free UTF-8)
-    tmp_path = project_root / "_harness_quick.py"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        f.write(harness.lstrip())
 
     # Find browser-harness
     import shutil
-    bh = shutil.which("browser-harness") or "browser-harness"
+    bh = shutil.which("browser-harness")
+    if not bh:
+        for p in [r"D:\jupyter_notebook\browser-harness\src\browser_harness\run.py"]:
+            if __import__('os').path.exists(p):
+                bh = p; break
+    if not bh:
+        bh = "browser-harness"
 
     try:
         result = subprocess.run(
-            [bh], input=harness, capture_output=True, text=True, timeout=60,
+            [sys.executable, bh] if bh.endswith(".py") else [bh],
+            input=harness, capture_output=True, text=True, timeout=90,
             encoding="utf-8",
         )
         stdout = result.stdout
@@ -230,6 +252,39 @@ finally:
             except json.JSONDecodeError:
                 pass
 
+        if flights and route_key and dep_date:
+            # Store in database with datetime resolution
+            now = dt.now().isoformat()
+            from data.storage import insert_flights
+
+            for f in flights:
+                f.setdefault("platform", "fliggy")
+                f.setdefault("depart_city", dep_code)
+                f.setdefault("arrive_city", arr_code)
+                f.setdefault("route_key", route_key)
+                f.setdefault("fetched_at", now)
+                f.setdefault("airline", ""); f.setdefault("flight_no", "")
+                f.setdefault("depart_time", ""); f.setdefault("arrive_time", "")
+                f.setdefault("price", 0); f.setdefault("total_price", f.get("price", 0))
+                f.setdefault("stops", 0); f.setdefault("free_baggage", False)
+                f.setdefault("cabin_class", "经济舱"); f.setdefault("booking_url", "")
+                # Resolve full datetimes (same logic as server/api_scrape)
+                dep_raw = f.get("depart_time", "")
+                arr_raw = f.get("arrive_time", "")
+                dur_min = f.get("duration_minutes", 0)
+                day_off = f.get("day_offset", 0)
+                f["depart_time"] = _resolve_datetime(dep_raw, dep_date, dep_raw,
+                                                      duration_minutes=dur_min,
+                                                      explicit_day_offset=day_off)
+                f["arrive_time"] = _resolve_datetime(arr_raw, dep_date, dep_raw,
+                                                      duration_minutes=dur_min,
+                                                      explicit_day_offset=day_off)
+
+            inserted = insert_flights(flights)
+            print(f"[quick] Stored {inserted} new records in database")
+        else:
+            inserted = 0
+
         if flights:
             _print_quick_table(flights)
         elif count == 0:
@@ -239,12 +294,48 @@ finally:
         print("[quick] browser-harness timed out")
     except Exception as e:
         print(f"[quick] Error: {e}")
-    finally:
-        # Clean up temp file
-        try:
-            tmp_path.unlink()
-        except Exception:
-            pass
+        import traceback
+        traceback.print_exc()
+
+
+def _resolve_datetime(time_str, dep_date, ref_time_str="",
+                      duration_minutes=0, explicit_day_offset=0):
+    """Convert 'HH:MM' to 'YYYY-MM-DD HH:MM' using departure date + duration."""
+    import re
+    if not time_str:
+        return ""
+    m = re.match(r"(\d{2}:\d{2})(?:\+(\d+)天)?", time_str)
+    if not m:
+        return time_str
+    hhmm = m.group(1)
+    offset = int(m.group(2)) if m.group(2) else 0
+
+    if explicit_day_offset > 0:
+        offset = explicit_day_offset
+    elif duration_minutes > 0 and ref_time_str:
+        ref_m = re.match(r"(\d{2}:\d{2})", ref_time_str)
+        if ref_m:
+            dep_h = int(ref_m.group(1)[:2])
+            dep_m = int(ref_m.group(1)[3:])
+            dep_total = dep_h * 60 + dep_m
+            arr_total = dep_total + duration_minutes
+            offset = arr_total // (24 * 60)
+    elif offset == 0 and ref_time_str:
+        ref_m = re.match(r"(\d{2}:\d{2})", ref_time_str)
+        if ref_m:
+            dep_mins = int(ref_m.group(1)[:2]) * 60 + int(ref_m.group(1)[3:])
+            arr_mins = int(hhmm[:2]) * 60 + int(hhmm[3:])
+            diff = (arr_mins - dep_mins) % (24 * 60)
+            if diff > 0 and diff < 12 * 60 and arr_mins < dep_mins:
+                offset = 1
+
+    try:
+        from datetime import datetime as _dt, timedelta
+        base = _dt.strptime(dep_date, "%Y-%m-%d")
+        actual = base + timedelta(days=offset)
+        return actual.strftime("%Y-%m-%d") + " " + hhmm
+    except ValueError:
+        return dep_date + " " + hhmm
 
 
 def _print_quick_table(flights: list):

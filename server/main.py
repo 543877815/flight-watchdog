@@ -163,32 +163,40 @@ def api_trend(route_key: str, days: int = Query(30)):
 # ── Stats ─────────────────────────────────────────────
 
 @app.get("/api/stats/{route_key}")
-def api_stats(route_key: str, days: int = Query(30)):
+def api_stats(route_key: str, days: int = Query(30), date: str = Query(None)):
     conn = get_connection()
-    latest = conn.execute(
-        "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
-        (route_key,),
-    ).fetchone()
 
-    if not latest:
-        conn.close()
-        return {"count": 0, "min_price": None, "avg_price": None, "max_price": None,
-                "with_baggage": 0, "without_baggage": 0, "airlines": []}
+    if date:
+        # Filter by departure date
+        where = "WHERE route_key = ? AND substr(depart_time,1,10) = ? AND length(depart_time)>=16"
+        params = [route_key, date]
+    else:
+        # Latest batch
+        latest = conn.execute(
+            "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+            (route_key,),
+        ).fetchone()
+        if not latest:
+            conn.close()
+            return {"count": 0, "min_price": None, "avg_price": None, "max_price": None,
+                    "with_baggage": 0, "without_baggage": 0, "airlines": []}
+        where = "WHERE route_key = ? AND fetched_at = ?"
+        params = [route_key, latest["fetched_at"]]
 
-    batch = conn.execute("""
+    batch = conn.execute(f"""
         SELECT MIN(total_price) as min_price, AVG(total_price) as avg_price,
                MAX(total_price) as max_price, COUNT(*) as count,
                SUM(CASE WHEN free_baggage THEN 1 ELSE 0 END) as with_baggage,
                SUM(CASE WHEN free_baggage=0 THEN 1 ELSE 0 END) as without_baggage
-        FROM flight_prices WHERE route_key=? AND fetched_at=?
-    """, (route_key, latest["fetched_at"])).fetchone()
+        FROM flight_prices {where}
+    """, params).fetchone()
 
-    airlines = conn.execute("""
+    airlines = conn.execute(f"""
         SELECT airline, COUNT(*) as count, MIN(total_price) as min_price,
                AVG(total_price) as avg_price
-        FROM flight_prices WHERE route_key=? AND fetched_at=? AND airline!=''
+        FROM flight_prices {where} AND airline!=''
         GROUP BY airline ORDER BY count DESC LIMIT 15
-    """, (route_key, latest["fetched_at"])).fetchall()
+    """, params).fetchall()
     conn.close()
 
     return {**dict(batch), "airlines": [dict(a) for a in airlines]}
@@ -211,25 +219,31 @@ def api_dates(route_key: str):
 # ── Compare ───────────────────────────────────────────
 
 @app.get("/api/compare/{route_key}")
-def api_compare(route_key: str):
+def api_compare(route_key: str, date: str = Query(None)):
     conn = get_connection()
-    latest = conn.execute(
-        "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
-        (route_key,),
-    ).fetchone()
 
-    if not latest:
-        conn.close()
-        return {"platforms": [], "best": None}
+    if date:
+        where = "WHERE route_key = ? AND substr(depart_time,1,10) = ? AND length(depart_time)>=16"
+        params = [route_key, date]
+    else:
+        latest = conn.execute(
+            "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+            (route_key,),
+        ).fetchone()
+        if not latest:
+            conn.close()
+            return {"platforms": [], "best": None}
+        where = "WHERE route_key = ? AND fetched_at = ?"
+        params = [route_key, latest["fetched_at"]]
 
-    platforms = conn.execute("""
+    platforms = conn.execute(f"""
         SELECT platform, COUNT(*) as count, MIN(total_price) as min_price,
                AVG(total_price) as avg_price,
                ROUND(SUM(CASE WHEN free_baggage THEN 1 ELSE 0 END)*100.0/COUNT(*),1) as baggage_rate,
                SUM(CASE WHEN stops=0 THEN 1 ELSE 0 END) as direct_count
-        FROM flight_prices WHERE route_key=? AND fetched_at=?
+        FROM flight_prices {where}
         GROUP BY platform ORDER BY min_price
-    """, (route_key, latest["fetched_at"])).fetchall()
+    """, params).fetchall()
     conn.close()
 
     pf_list = [dict(p) for p in platforms]

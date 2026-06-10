@@ -124,6 +124,158 @@ def cmd_query_route(route_key: str, config: dict):
               f"{p.get('baggage_tip','')}")
 
 
+def cmd_quick(depart: str, arrive: str, dep_date: str, ret_date: str = None):
+    """快速查询：指定城市+日期，直接调用飞猪采集器并在终端展示结果。
+
+    用法: python main.py --quick HKG MEL 2026-09-25 [--return 2026-09-28]
+    """
+    from data.cities import resolve_city, get_city_name
+    from data.models import RouteConfig
+    from backend.collectors.fliggy import FliggyCollector
+
+    dep_code = resolve_city(depart)
+    arr_code = resolve_city(arrive)
+    dep_name = get_city_name(dep_code)
+    arr_name = get_city_name(arr_code)
+
+    from data.cities import is_domestic_route
+    route_type = "domestic" if is_domestic_route(dep_code, arr_code) else "international"
+
+    route = RouteConfig(
+        depart=dep_name, arrive=arr_name,
+        depart_code=dep_code, arrive_code=arr_code,
+        type=route_type, travel_date=dep_date, return_date=ret_date,
+    )
+
+    collector = FliggyCollector({})
+    url = collector.build_search_url(route)
+    print(f"[quick] {dep_name}({dep_code}) -> {arr_name}({arr_code})  {dep_date}")
+    if ret_date:
+        print(f"[quick]   round-trip, return: {ret_date}")
+    print(f"[quick]   type: {route_type}")
+    print(f"[quick]   URL: {url}")
+
+    print("\n[quick] Launching browser-harness...\n")
+    _run_quick_harness(url)
+
+
+def _run_quick_harness(url: str):
+    """Execute a single browser-harness query and display results inline."""
+    import json, subprocess, sys, tempfile
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parent.parent
+
+    # Load the extraction JS from the collector
+    from backend.collectors.fliggy import FliggyCollector
+    extract_js = FliggyCollector({}).extract_flights_js()
+
+    # Build harness script with json.dumps for ASCII-safe embedding
+    harness = f"""
+search_url = {json.dumps(url)}
+extract_js = {json.dumps(extract_js)}
+
+tid = new_tab(search_url)
+try:
+    wait_for_load(timeout=30)
+    import time
+    time.sleep(12)
+
+    result = js(extract_js)
+    import json as _json
+    if isinstance(result, str):
+        flights = _json.loads(result)
+    else:
+        flights = result if isinstance(result, list) else []
+
+    print("FLIGHTS_COUNT:" + str(len(flights)))
+    print(_json.dumps(flights[:50], ensure_ascii=False, indent=2))
+finally:
+    cdp("Target.closeTarget", targetId=tid)
+"""
+    # Write to temp file (BOM-free UTF-8)
+    tmp_path = project_root / "_harness_quick.py"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write(harness.lstrip())
+
+    # Find browser-harness
+    import shutil
+    bh = shutil.which("browser-harness") or "browser-harness"
+
+    try:
+        result = subprocess.run(
+            [bh], input=harness, capture_output=True, text=True, timeout=60,
+            encoding="utf-8",
+        )
+        stdout = result.stdout
+        if result.stderr:
+            stderr_tail = result.stderr[-500:] if result.stderr else ""
+            if stderr_tail.strip():
+                print(f"[quick stderr] {stderr_tail}")
+
+        # Parse flights from output
+        flights = []
+        count = 0
+        for line in stdout.split("\n"):
+            if line.startswith("FLIGHTS_COUNT:"):
+                count = int(line.split(":")[1])
+                print(f"[quick] Extracted {count} flights")
+
+        # Find JSON array in output
+        json_start = stdout.rfind("[")
+        json_end = stdout.rfind("]")
+        if json_start >= 0 and json_end > json_start:
+            try:
+                flights = json.loads(stdout[json_start:json_end + 1])
+            except json.JSONDecodeError:
+                pass
+
+        if flights:
+            _print_quick_table(flights)
+        elif count == 0:
+            print("[quick] No flights found. Check URL or page structure.")
+
+    except subprocess.TimeoutExpired:
+        print("[quick] browser-harness timed out")
+    except Exception as e:
+        print(f"[quick] Error: {e}")
+    finally:
+        # Clean up temp file
+        try:
+            tmp_path.unlink()
+        except Exception:
+            pass
+
+
+def _print_quick_table(flights: list):
+    """Print a formatted table of flights to terminal."""
+    direct = [f for f in flights if f.get("stops", 0) == 0 and f.get("flight_no")]
+    connecting = [f for f in flights if f.get("stops", 0) > 0]
+
+    direct.sort(key=lambda x: x.get("price", 0))
+    connecting.sort(key=lambda x: x.get("price", 0))
+
+    if direct:
+        print(f"\n  [Direct flights: {len(direct)}]")
+        print(f"  {'Airline':<14} {'Flight':<8} {'Depart':<8} {'Arrive':<8} {'Aircraft':<12} {'Price':>8}")
+        print(f"  {'-'*60}")
+        for f in direct[:15]:
+            print(f"  {f.get('airline','')[:14]:<14} {f.get('flight_no','')[:8]:<8} "
+                  f"{f.get('depart_time',''):<8} {f.get('arrive_time',''):<8} "
+                  f"{f.get('aircraft','')[:12]:<12} {f.get('price',0):>8,}")
+
+    if connecting:
+        print(f"\n  [Connecting flights: {len(connecting)}] TOP 10:")
+        print(f"  {'Depart':<8} {'Arrive':<8} {'Price':>8}")
+        print(f"  {'-'*26}")
+        for f in connecting[:10]:
+            print(f"  {f.get('depart_time',''):<8} {f.get('arrive_time',''):<8} {f.get('price',0):>8,}")
+
+    prices = [f["price"] for f in flights if f.get("price")]
+    if prices:
+        print(f"\n  Price range: {min(prices):,} - {max(prices):,}  (avg {sum(prices)//len(prices):,})")
+
+
 def cmd_schedule(config: dict):
     """启动定时调度（APScheduler 守护进程）。"""
     try:
@@ -169,12 +321,14 @@ def cmd_schedule(config: dict):
 def build_parser() -> argparse.ArgumentParser:
     """构建 CLI 参数解析器。"""
     parser = argparse.ArgumentParser(
-        description="✈️  机票价格监控服务",
+        description="Flight Price Monitor - ticket_watchdog",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
   python main.py --run               # 执行一次全量抓取 + 推送
   python main.py --run --no-push     # 仅抓取，不推送
+  python main.py --quick HKG MEL 2026-09-25           # 快速查询飞猪
+  python main.py --quick HKG MEL 2026-09-25 --return 2026-09-28  # 往返
   python main.py --schedule          # 启动定时调度
   python main.py --report            # 用已有数据生成报告并推送
   python main.py --test-push         # 测试推送通道
@@ -191,6 +345,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="测试推送通道是否连通")
     parser.add_argument("--route", type=str, metavar="KEY",
                         help="查询航线数据，如 SHA-BJS")
+    parser.add_argument("--quick", nargs=3, metavar=("DEP", "ARR", "DATE"),
+                        help="快速查询飞猪航班，如：--quick HKG MEL 2026-09-25")
+    parser.add_argument("--return", dest="ret_date", type=str, metavar="DATE",
+                        help="返程日期（配合 --quick 使用）")
     parser.add_argument("--no-push", action="store_true",
                         help="不推送（配合 --run 使用）")
     parser.add_argument("--debug", action="store_true",
@@ -243,6 +401,11 @@ def main():
     if args.route:
         config_dict = _appconfig_to_dict(config)
         cmd_query_route(args.route, config_dict)
+        return
+
+    if args.quick:
+        depart, arrive, dep_date = args.quick
+        cmd_quick(depart, arrive, dep_date, args.ret_date)
         return
 
     # 无参数：显示帮助

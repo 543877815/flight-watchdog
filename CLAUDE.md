@@ -23,6 +23,8 @@ Key data flow: `Pipeline.run()` → `_run_collector()` per platform×route → `
 ```bash
 python main.py --run                    # Full pipeline: scrape → store → push
 python main.py --run --no-push          # Scrape + store only (no WeChat push)
+python main.py --quick HKG MEL 2026-09-25            # Quick Fliggy query (ad-hoc)
+python main.py --quick SHA TYO 2026-06-20 --return 2026-06-27  # Round-trip
 python main.py --report                 # Generate + push report from existing DB data
 python main.py --test-push              # Test WeChat push channels
 python main.py --route SHA-BJS          # Query latest flights for a route (booking reference)
@@ -30,6 +32,17 @@ python main.py --schedule               # Start APScheduler daemon (8:07/13:07/2
 ```
 
 Use the Anaconda Python at `d:\anaconda3_2024.06\python.exe` — the Mingw32 Python in PATH lacks `requests` and `yaml`.
+
+## Development conventions
+
+**Code belongs in the three layers.** Never create one-off scripts in the project root. Every new capability must be integrated:
+- Data: `data/` (models, storage, config, city registry)
+- Logic: `backend/` (collectors, analyzers, notifiers, orchestrator)
+- UI: `frontend/` (CLI commands, query tools, report rendering)
+
+When exploring a new platform or debugging: use `python main.py --quick` (which routes through `frontend/cli.py` → `backend/collectors/`). Do NOT create standalone test scripts.
+
+**Use superpowers (subagents/workflows) for multi-step tasks.** When a task involves 2+ independent subtasks, spawn subagents in parallel. Use the Workflow tool for structured multi-phase work. Ad-hoc single-step fixes should stay inline.
 
 ## Plugin auto-discovery
 
@@ -44,43 +57,55 @@ Adding a new OTA platform requires only two steps:
 
 The project drives [browser-harness](D:\jupyter_notebook\browser-harness) (CDP-based Chrome automation) via subprocess. Each `BaseCollector` subclass provides:
 - `build_search_url(route)` → constructs the OTA's search URL
-- `extract_flights_js()` → returns JS code (string) executed in-browser to extract flight cards
+- `extract_flights_js()` → returns JS code executed in-browser to extract flight cards
 
-The `_build_harness_script()` in `backend/orchestrator.py` wraps these into a self-contained Python script piped to the browser-harness CLI. The JS must return `JSON.stringify([...])` of flight objects.
+The `_build_harness_script()` in `backend/orchestrator.py` embeds these into a harness script piped to the browser-harness CLI. The JS must return `JSON.stringify([...])`.
 
-**Critical:** All Chinese characters in `extract_flights_js()` JS code MUST use unicode escapes (`上海`). Literal CJK characters cause `UnicodeEncodeError` / surrogate errors when piped through the browser-harness CLI's `exec(code, globals())`. The fliggy collector is verified working with this pattern — use it as a reference.
+### Encoding: the stdin pipe problem
 
-When writing the harness script to a temp file, use BOM-free UTF-8: `[System.IO.File]::WriteAllText(path, script, [System.Text.UTF8Encoding]::new($false))`.
+The browser-harness CLI reads a Python script from stdin and `exec()`s it. **Non-ASCII characters in the stdin stream cause `UnicodeEncodeError: surrogates not allowed`.** The fix is two-layer:
 
-The browser-harness daemon auto-starts on first CLI call. Avoid `--reload` as it kills the daemon and may fail to reconnect to Chrome.
+1. **Collector JS** (`extract_flights_js()`): Can contain literal Chinese for readability. The orchestrator wraps it with `json.dumps()` which escapes non-ASCII to `\uXXXX`.
+2. **Harness script itself**: Must be pure ASCII. Use `json.dumps()` for embedding strings.
+
+The browser-harness daemon auto-starts on first CLI call, connecting to the user's Chrome (sharing cookies). Avoid `--reload`.
+
+**CDP-navigated pages lack normal Referer headers.** Fliggy's `/ie/` path rejects CDP requests with 404. Use the standard path instead.
 
 ## Database
 
 SQLite at `data/flights.db` (gitignored). Schema in `data/storage.py` → `init_db()`. Key query functions:
-- `insert_flights()` — batch insert with dedup on `(platform, flight_no, depart_time, fetched_at)`
+- `insert_flights()` — batch insert with dedup
 - `query_latest()` — latest batch for a route, ordered by price
-- `query_flights_for_booking()` — latest batch filtered by baggage preference + max stops
-- `get_previous_price()` — for change detection (looks at second-most-recent batch)
-- `get_stats()` — 7-day min/avg/max/count with baggage breakdown
+- `query_flights_for_booking()` — filtered by baggage + max stops
+- `get_previous_price()` — change detection
+- `get_stats()` — 7-day summary
 
 ## Effective price model
 
-The core insight: a cheap flight without free checked baggage costs more than it appears. `backend/analyzers/scorer.py` computes:
+`backend/analyzers/scorer.py`: `effective_price = total_price if free_baggage else total_price + baggage_cost_estimate (default 300)`. Reports sort by effective price.
 
+## Fliggy scraper (verified: domestic + international)
+
+Direct URL — unified path for ALL routes (do NOT use `/ie/`):
 ```
-effective_price = total_price if free_baggage else total_price + baggage_cost_estimate (default ¥300)
-```
-
-The daily report table and `top_picks()` both sort by effective price. Flights where effective ≠ total are flagged with ⚠️ in reports.
-
-## Fliggy scraper (only verified platform)
-
-Direct URL pattern — no login or form interaction needed:
-```
-https://sjipiao.fliggy.com/flight_search_result.htm?tripType=0&depCity=SHA&arrCity=BJS&depDate=2026-06-15
+https://sjipiao.fliggy.com/flight_search_result.htm?tripType=0&depCity={IATA}&arrCity={IATA}&depDate={YYYY-MM-DD}
 ```
 
-Selector: `[class*=flight-item]` → 120+ cards per search. Qunar and Ctrip have untested scrapers; Tongcheng is a skeleton.
+### DOM selectors differ by route type
+
+| Route | Selector | Format |
+|-------|----------|--------|
+| Domestic | `[class*=flight-item]` | hyphenated |
+| International | `[class*=J_FlightItem]` | camelCase |
+
+`extract_flights_js()` tries all selectors + text-based fallback. Also handles both price formats: `¥580` (domestic) and `含税￥4664` (international).
+
+### Test results
+| Route | Date | Extracted |
+|-------|------|-----------|
+| SHA→BJS | 2026-06-15 | 122 |
+| HKG→MEL | 2026-09-25 | 50 (97 on page) |
 
 ## Config
 

@@ -90,19 +90,25 @@ def api_flights(
     directOnly: bool = Query(False),
     baggageOnly: bool = Query(False),
     sortBy: str = Query("price"),
+    date: str = Query(None),
 ):
     conn = get_connection()
-    latest = conn.execute(
-        "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
-        (route_key,),
-    ).fetchone()
 
-    if not latest:
-        conn.close()
-        return {"routeKey": route_key, "total": 0, "flights": []}
-
-    where = "WHERE route_key = ? AND fetched_at = ?"
-    params = [route_key, latest["fetched_at"]]
+    if date:
+        # Filter by departure date (substr of depart_time field)
+        where = "WHERE route_key = ? AND substr(depart_time,1,10) = ? AND length(depart_time)>=16"
+        params = [route_key, date]
+    else:
+        # Latest batch by fetched_at
+        batch = conn.execute(
+            "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+            (route_key,),
+        ).fetchone()
+        if not batch:
+            conn.close()
+            return {"routeKey": route_key, "total": 0, "flights": [], "date": date}
+        where = "WHERE route_key = ? AND fetched_at = ?"
+        params = [route_key, batch["fetched_at"]]
 
     if platform:
         where += " AND platform = ?"
@@ -186,6 +192,20 @@ def api_stats(route_key: str, days: int = Query(30)):
     conn.close()
 
     return {**dict(batch), "airlines": [dict(a) for a in airlines]}
+
+
+# ── Dates ─────────────────────────────────────────────
+
+@app.get("/api/dates/{route_key}")
+def api_dates(route_key: str):
+    """List available departure dates for a route."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT DISTINCT substr(depart_time,1,10) as date, COUNT(*) as count FROM flight_prices WHERE route_key=? AND length(depart_time)>=16 AND depart_time!='' GROUP BY date ORDER BY date LIMIT 30",
+        (route_key,),
+    ).fetchall()
+    conn.close()
+    return [{"date": r["date"], "count": r["count"]} for r in rows]
 
 
 # ── Compare ───────────────────────────────────────────

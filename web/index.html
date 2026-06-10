@@ -73,6 +73,7 @@ a.book-link:hover{text-decoration:underline}
   <h1>&#9992; Flight Price Monitor</h1>
   <div class="controls">
     <select id="routeSelect" onchange="loadAll()"><option>Loading...</option></select>
+    <select id="dateSelect" onchange="loadAll()"><option value="">Latest</option></select>
     <button onclick="loadAll()">&#8635; Refresh</button>
     <button class="primary" onclick="toggleScrape()">&#9889; Scrape Now</button>
   </div>
@@ -160,17 +161,33 @@ async function init() {
   } catch(e){}
 }
 
+async function loadDates() {
+  if(!currentRoute) return;
+  try {
+    const dates = await fetch(API+`/api/dates/${currentRoute}`).then(r=>r.json());
+    const sel = document.getElementById('dateSelect');
+    const currentVal = sel.value;
+    sel.innerHTML = '<option value="">Latest batch</option>' + dates.map(d=>`<option value="${d.date}">${d.date} (${d.count} flights)</option>`).join('');
+    sel.value = currentVal; // preserve selection if still valid
+  } catch(e) {}
+}
+
 async function loadAll() {
   currentRoute = document.getElementById('routeSelect').value;
   if(!currentRoute) return;
+  await loadDates();
   await Promise.all([loadStats(), loadTrend(), loadCompare(), loadFlights()]);
-  // Load time chart with full flight data
   await loadTimeChart();
+}
+
+function getDateParam() {
+  const d = document.getElementById('dateSelect').value;
+  return d ? `&date=${d}` : '';
 }
 
 async function loadStats(){
   try{
-    const s=await fetch(API+`/api/stats/${currentRoute}?days=30`).then(r=>r.json());
+    const s=await fetch(API+`/api/stats/${currentRoute}?days=30${getDateParam().replace('&','&')}`).then(r=>r.json());
     const cards=document.getElementById('statsRow');
     cards.innerHTML=`
       <div class="stat-card"><div class="label">Total Flights</div><div class="value">${s.count||0}</div><div class="sub">latest batch</div></div>
@@ -201,7 +218,8 @@ async function loadTrend(){
 
 async function loadTimeChart(){
   try{
-    const data=await fetch(API+`/api/flights/${currentRoute}?limit=300`).then(r=>r.json());
+    const selDate=document.getElementById('dateSelect').value;
+    const data=await fetch(API+`/api/flights/${currentRoute}?limit=300`+(selDate?`&date=${selDate}`:'')).then(r=>r.json());
     const flights=data.flights||[];
     if(!flights.length){timeChart.setOption({title:{text:'No data',left:'center',top:'center',textStyle:{fontSize:13,color:'#999'}}});return}
 
@@ -266,6 +284,8 @@ async function loadFlights(){
     if(pf)params.set('platform',pf);
     if(document.getElementById('fDirect').checked)params.set('directOnly','true');
     if(document.getElementById('fBaggage').checked)params.set('baggageOnly','true');
+    const selDate=document.getElementById('dateSelect').value;
+    if(selDate)params.set('date',selDate);
     const data=await fetch(API+`/api/flights/${currentRoute}?${params}`).then(r=>r.json());
     let flights=data.flights||[];
 

@@ -15,7 +15,9 @@ routes:
   # 国际往返：香港 → 墨尔本 (往返)
   - depart: "香港"
     arrive: "墨尔本"
-    return_date: "2026-06-14"
+  # 国际：香港 → 悉尼
+  - depart: "香港"
+    arrive: "悉尼"
 
 # 搜索日期范围（从今天起的天数偏移）
 date_range:

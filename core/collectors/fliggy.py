@@ -226,6 +226,7 @@ class FliggyCollector(BaseCollector):
     }
 
     // ---- baggage ----
+    // Try text patterns first
     var freeBaggage = false;
     var baggageWeight = "";
     var baggageDetail = "";
@@ -244,6 +245,29 @@ class FliggyCollector(BaseCollector):
         var kgMatch = baggageDetail.match(/(\d+kg)/i);
         if (kgMatch) baggageWeight = kgMatch[1];
         break;
+      }
+    }
+
+    // If no explicit baggage text found, infer from airline code
+    // Full-service carriers (typically include free checked bag on intl routes):
+    // CX=Cathay, QF=Qantas, HX=HK Airlines, CX=Cathay, HU=Hainan,
+    // CA=Air China, MU=China Eastern, CZ=China Southern, NH=ANA, JL=JAL,
+    // SQ=Singapore, EK=Emirates, QR=Qatar, EY=Etihad, TG=Thai, MH=Malaysia,
+    // VN=Vietnam (intl), PR=Philippine (intl), GA=Garuda, KE=Korean, OZ=Asiana
+    var fullServiceCodes = [
+      'CX','QF','HX','HU','CA','MU','CZ','3U','ZH','MF','FM','HO',
+      'NH','JL','SQ','EK','QR','EY','TG','MH','GA','KE','OZ','BR','CI','VN','PR',
+      'TK','LX','OS','SK','AY','LO','BA','AF','LH','KL','VS','UA','DL','AA','AC','NZ'
+    ];
+    if (!baggageDetail && flightNo) {
+      var code = flightNo.substring(0,2).toUpperCase();
+      if (fullServiceCodes.indexOf(code) >= 0) {
+        freeBaggage = true;
+        baggageDetail = code + ' inferred: full-service carrier';
+      } else {
+        // Budget carriers: UO, 5J, TR, AK, FD, Z2, etc.
+        freeBaggage = false;
+        baggageDetail = code + ' inferred: budget/low-cost carrier';
       }
     }
 

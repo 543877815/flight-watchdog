@@ -51,22 +51,6 @@ class FliggyCollector(BaseCollector):
         """
         return r"""
 (function() {
-  // ---- step 0: expand all collapsed flight details ----
-  // Click all "J_Btn_FlightDetail" buttons (Fliggy's detail expander)
-  var detailBtns = document.querySelectorAll('[class*=J_Btn_FlightDetail], [class*=detail-btn], [class*=flight-detail]');
-  for (var b = 0; b < detailBtns.length; b++) {
-    try { detailBtns[b].click(); } catch(e) {}
-  }
-  // Also click plain elements whose text is exactly "航班详情"
-  var allSpans = document.querySelectorAll('span, div');
-  for (var e = 0; e < allSpans.length; e++) {
-    var el = allSpans[e];
-    var elText = (el.textContent || '').trim();
-    if (elText === '航班详情') {
-      try { el.click(); } catch(ex) {}
-    }
-  }
-
   // ---- selector detection ----
   var cards = document.querySelectorAll("[class*=J_FlightItem]:not([class*=Container])");
   if (cards.length < 5) {
@@ -116,31 +100,18 @@ class FliggyCollector(BaseCollector):
       allFlightNos.push(candidate);
     }
 
-    // ---- flight number(s) from innerHTML (includes hidden/display:none elements) ----
+    // ---- flight number(s) from innerHTML for hidden elements ----
     if (allFlightNos.length === 0) {
       var html = card.innerHTML || '';
-      var htmlFnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)/g;
+      // Find flight numbers in text nodes only (rough filter: not inside < >)
+      var textParts = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       var hfm;
-      while ((hfm = htmlFnRegex.exec(html)) !== null) {
-        var candidate = hfm[1];
-        // Exclude false positives: times, years, seat numbers
-        if (/^\d{2}:\d{2}$/.test(candidate)) continue;
-        if (/^(19|20)\d{2}$/.test(candidate)) continue; // year
-        if (allFlightNos.indexOf(candidate) === -1) {
-          allFlightNos.push(candidate);
-        }
-      }
-    }
-
-    // ---- flight number(s) from specific child elements ----
-    if (allFlightNos.length === 0) {
-      var fnEls = card.querySelectorAll('[class*=flight-no], [class*=flightNo], [class*=airline-no], [class*=fn]');
-      for (var ei = 0; ei < fnEls.length; ei++) {
-        var ft = (fnEls[ei].textContent || '').trim();
-        var ftm = ft.match(/([A-Z]{2}\d{3,4}[A-Z]?)/);
-        if (ftm && allFlightNos.indexOf(ftm[1]) === -1) {
-          allFlightNos.push(ftm[1]);
-        }
+      var htmlRegex = /([A-Z]{2}\d{3,4}[A-Z]?)/g;
+      while ((hfm = htmlRegex.exec(textParts)) !== null) {
+        var c = hfm[1];
+        if (/^\d{2}:\d{2}$/.test(c)) continue;
+        if (c.match(/^(19|20)\d{2}$/)) continue;
+        if (allFlightNos.indexOf(c) === -1) allFlightNos.push(c);
       }
     }
 
@@ -151,63 +122,60 @@ class FliggyCollector(BaseCollector):
     if (seenKeys[dedupKey]) return;
     seenKeys[dedupKey] = true;
 
-    // ---- airline: multiple strategies ----
+    // ---- airline: reliable strategies only ----
     var airline = "";
+    var airlineBlacklist = /^(税费|机建|燃油|含税|最低价|选择航班|少量|仅剩|旗舰店|过境签|行李|直挂|搜索|我的|退出|单程|往返|多程|出发|到达)$/;
 
-    // Strategy 1: airline before flight number
-    if (flightNo) {
+    // Strategy 1: "XX航空 等X家航司" for connecting flights (MOST RELIABLE)
+    var connMatch = text.match(/([一-鿿]{2,8}(?:航空|航)?)\s*等\d+家航司/);
+    if (connMatch && !airlineBlacklist.test(connMatch[1])) {
+      airline = connMatch[1] + "(中转)";
+    }
+
+    // Strategy 2: airline immediately before flight number (for direct flights)
+    if (!airline && flightNo) {
       var idx = text.indexOf(flightNo);
       if (idx > 0) {
         var before = text.substring(Math.max(0, idx - 20), idx);
-        var m = before.match(/([一-鿿]{2,8}(?:航空|航)?)/);
-        airline = m ? m[1] : "";
+        // Look for "XX航空" or "XX航" pattern before the flight number
+        var m = before.match(/([一-鿿]{2,8}(?:航空|航))/);
+        if (m && !airlineBlacklist.test(m[1])) {
+          airline = m[1];
+        }
         if (!airline) {
-          var m2 = before.match(/([A-Za-z ]{3,20})\s*$/);
-          airline = m2 ? m2[1].trim() : "";
+          var m2 = before.match(/([A-Za-z]{3,20})\s*$/);
+          if (m2) airline = m2[1].trim();
         }
       }
     }
 
-    // Strategy 2: "XX航空 等X家航司" pattern for connecting flights
-    if (!airline) {
-      var connMatch = text.match(/([一-鿿]{2,8}(?:航空|航)?)\s*等\d+家航司/);
-      if (connMatch) {
-        airline = connMatch[1] + "(中转)";
-        // Try to find flight numbers in the expanded detail section
-        if (!flightNo) {
-          // The detail panel might have individual flight info after clicking
-          var detailFlights = [];
-          var detailFnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)/g;
-          var dfm;
-          while ((dfm = detailFnRegex.exec(text)) !== null) {
-            if (!/^\d{2}:\d{2}$/.test(dfm[1])) detailFlights.push(dfm[1]);
-          }
-          if (detailFlights.length > 0) {
-            flightNo = detailFlights[0];
-            allFlights = detailFlights.join(",");
-          }
-        }
-      }
-    }
-
-    // Strategy 3: airline name standalone in text (for international airlines)
+    // Strategy 3: first airline-name in card text (but only if it ends with 航空/航)
     if (!airline) {
       var airMatch = text.match(/([一-鿿]{2,8}(?:航空|航))\s/);
-      airline = airMatch ? airMatch[1] : "";
-    }
-    if (!airline && flightNo) {
-      // Look at the very beginning of the card text for airline name
-      var first20 = text.substring(0, 40);
-      var am = first20.match(/([一-鿿]{2,8}(?:航空|航)?)/);
-      if (am && am[1].length >= 2 && !/[时分转机型]/.test(am[1])) {
-        airline = am[1];
+      if (airMatch && !airlineBlacklist.test(airMatch[1])) {
+        airline = airMatch[1];
       }
     }
 
-    // ---- times (first depart, last arrive) ----
-    var times = text.match(/\d{2}:\d{2}/g) || [];
-    var departTime = times[0] || "";
-    var arriveTime = times.length >= 2 ? times[times.length - 1] : "";
+    // ---- times with day offset ----
+    // Match "HH:MM" optionally followed by "+N天"
+    var timeMatches = [];
+    var timeRegex = /(\d{2}:\d{2})(\s*\+\d+天)?/g;
+    var tm;
+    while ((tm = timeRegex.exec(text)) !== null) {
+      var t = tm[1];
+      if (tm[2]) t += tm[2].replace(/\s+/g, '');
+      timeMatches.push(t);
+    }
+    var departTime = timeMatches[0] || "";
+    var arriveTime = timeMatches.length >= 2 ? timeMatches[timeMatches.length - 1] : "";
+
+    // Fallback: plain HH:MM without day offsets
+    if (!departTime) {
+      var times = text.match(/\d{2}:\d{2}/g) || [];
+      departTime = times[0] || "";
+      arriveTime = times.length >= 2 ? times[times.length - 1] : "";
+    }
 
     // ---- discount ----
     var discountMatch = text.match(/(\d+\.?\d*折)/);
@@ -236,16 +204,16 @@ class FliggyCollector(BaseCollector):
     var punctuality = punctMatch ? punctMatch[1] : "";
 
     // ---- stops ----
+    // ONLY use "N程航班" pattern — it's the only reliable stop indicator
     var stops = 0;
     var stopMatch2 = text.match(/(\d+)程航班/);
     if (stopMatch2) {
-      stops = parseInt(stopMatch2[1], 10) - 1;
-    } else if (text.match(/[经停]|[中转](?!型)/) || text.match(/转\s+[一-鿿]{2,4}/)) {
-      stops = 1;
+      var legCount = parseInt(stopMatch2[1], 10);
+      stops = legCount > 0 ? legCount - 1 : 0;
     }
-    // If we have multiple flight numbers, that indicates stops
-    if (allFlightNos.length > 1 && stops === 0) {
-      stops = allFlightNos.length - 1;
+    // If flight number found and direct (1程 or no 程航班), stops = 0
+    if (flightNo && !stopMatch2) {
+      stops = 0;
     }
 
     // ---- baggage ----

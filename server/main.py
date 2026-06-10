@@ -306,8 +306,27 @@ tid = new_tab(search_url)
 try:
     wait_for_load(timeout=30)
     import time
-    time.sleep(12)
+    time.sleep(10)
 
+    # Phase 1: expand all collapsed flight detail panels
+    click_js = '\\n'.join([
+        '(function(){{',
+        'var btns=document.querySelectorAll(\"[class*=J_Btn_FlightDetail]\");',
+        'for(var i=0;i<btns.length;i++){{try{{btns[i].click()}}catch(e){{}}}}',
+        'var spans=document.querySelectorAll(\"span\");',
+        'for(var j=0;j<spans.length;j++){{',
+        'if((spans[j].textContent||\"\").trim()===\"\\\\u822a\\\\u73ed\\\\u8be6\\\\u60c5\"){{',
+        'try{{spans[j].click()}}catch(e){{}}}}}}',
+        'return \"clicked \"+btns.length+spans.length;',
+        '}})()'
+    ])
+    clicked = js(click_js)
+    print("CLICKED:" + str(clicked))
+
+    # Phase 2: wait for XHR responses to populate detail panels
+    time.sleep(4)
+
+    # Phase 3: extract all data (including now-visible flight numbers)
     result = js(extract_js)
     import json as _json
     if isinstance(result, str):

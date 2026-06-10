@@ -83,6 +83,11 @@ try:
         print(_json.dumps({{"error": "redirected_to_login", "url": current_url, "platform": platform}}))
         raise SystemExit(1)
 
+    # Phase 1: expand all collapsed flight detail panels
+    js('(function(){{var btns=document.querySelectorAll("[class*=J_Btn_FlightDetail]");for(var i=0;i<btns.length;i++){{try{{btns[i].click()}}catch(e){{}}}}var spans=document.querySelectorAll("span");for(var j=0;j<spans.length;j++){{if((spans[j].textContent||"").trim()==="\\u822a\\u73ed\\u8be6\\u60c5"){{try{{spans[j].click()}}catch(e){{}}}}}}return btns.length;}})()')
+    time.sleep(4)
+
+    # Phase 2: extract data (detail panels now populated)
     extract_js = {json.dumps(extract_js)}
     result = js(extract_js)
 

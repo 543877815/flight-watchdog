@@ -158,32 +158,62 @@ class FliggyCollector(BaseCollector):
       }
     }
 
-    // ---- times with day offset from VISIBLE text (+1天 visible, detail panel hides it) ----
-    var timeMatches = [];
+    // ---- times with day offset: use textContent FIRST (preserves +N天),
+    //    fall back to visibleText if textContent yields fewer matches ----
     var timeRegex = /(\d{2}:\d{2})(\s*\+\d+天)?/g;
+    var timeMatchesAll = [];
     var tm;
-    while ((tm = timeRegex.exec(visibleText)) !== null) {
+    // Primary: textContent (preserves hidden +N天 markers after detail panel expands)
+    while ((tm = timeRegex.exec(text)) !== null) {
       var t = tm[1];
       if (tm[2]) t += tm[2].replace(/\s+/g, '');
-      timeMatches.push(t);
+      timeMatchesAll.push(t);
     }
-    // Fallback: use full textContent if visible text had no matches
-    if (timeMatches.length === 0) {
-      var tm2;
-      while ((tm2 = timeRegex.exec(text)) !== null) {
-        var t2 = tm2[1];
-        if (tm2[2]) t2 += tm2[2].replace(/\s+/g, '');
-        timeMatches.push(t2);
-      }
+    // Also try visibleText — prefer whichever has more +N天 markers
+    var vtMatches = [];
+    while ((tm = timeRegex.exec(visibleText)) !== null) {
+      var vt = tm[1];
+      if (tm[2]) vt += tm[2].replace(/\s+/g, '');
+      vtMatches.push(vt);
     }
+    // Choose the extraction with more explicit day offsets
+    var countDayOffsets = function(arr) {
+      var n = 0; for (var a = 0; a < arr.length; a++) { if (arr[a].indexOf('+') >= 0) n++; } return n;
+    };
+    var tcOffsets = countDayOffsets(timeMatchesAll);
+    var vtOffsets = countDayOffsets(vtMatches);
+    var timeMatches = (vtOffsets > tcOffsets) ? vtMatches : timeMatchesAll;
+
+    // For multi-leg (connecting) flights: last time is arrival, which may
+    // have its own +N天 in the text nearby. Scan for standalone +N天 markers.
+    var extraDayOffsets = [];
+    var ndRegex = /(\+(\d+)天)/g;
+    var ndm;
+    while ((ndm = ndRegex.exec(text)) !== null) {
+      extraDayOffsets.push({pos: ndm.index, days: parseInt(ndm[2], 10)});
+    }
+
     var departTime = timeMatches[0] || "";
     var arriveTime = timeMatches.length >= 2 ? timeMatches[timeMatches.length - 1] : "";
 
-    // Last resort: plain HH:MM
+    // If arriveTime lacks +N天, try to find the nearest +N天 marker in the text
+    if (arriveTime && arriveTime.indexOf('+') < 0 && extraDayOffsets.length > 0) {
+      // Use the last (latest) +N天 as the arrival offset (connecting flights:
+      // the final leg's +N天 is what we need)
+      var lastOffset = extraDayOffsets[extraDayOffsets.length - 1];
+      arriveTime = arriveTime + '+' + lastOffset.days + '天';
+    }
+
+    // Last resort: plain HH:MM from textContent
     if (!departTime) {
       var times = text.match(/\d{2}:\d{2}/g) || [];
       departTime = times[0] || "";
       arriveTime = times.length >= 2 ? times[times.length - 1] : "";
+      // Apply last +N天 if available
+      if (arriveTime && extraDayOffsets.length > 0) {
+        var lo = extraDayOffsets[extraDayOffsets.length - 1];
+        arriveTime = arriveTime + '+' + lo.days + '天';
+      }
     }
 
     // ---- discount ----
@@ -209,24 +239,41 @@ class FliggyCollector(BaseCollector):
         duration = h + "h" + (m > 0 ? m + "m" : "");
       }
     }
-    // Fallback to text regex
+    // Fallback to text regex (expanded patterns)
     if (!duration) {
-      var durMatch = text.match(/(约?\d+小时\d{0,2}分?)/);
-      if (durMatch) {
-        duration = durMatch[1];
-        var dm2 = durMatch[1].match(/(\d+)小?时(\d+)?分?/);
-        if (dm2) {
-          durationMinutes = (parseInt(dm2[1],10)||0) * 60 + (parseInt(dm2[2],10)||0);
+      var durPatterns = [
+        /(约?\d+小时\d{1,2}分?)/,
+        /(\d+时\d{1,2}分?)/,
+        /(\d+h\d{1,2}m?)/i,
+      ];
+      for (var dp = 0; dp < durPatterns.length; dp++) {
+        var durMatch = text.match(durPatterns[dp]);
+        if (durMatch) {
+          duration = durMatch[1];
+          var dm2 = durMatch[1].match(/(\d+)[小h时]+(\d+)?[分m]?/i);
+          if (dm2) {
+            durationMinutes = (parseInt(dm2[1],10)||0) * 60 + (parseInt(dm2[2],10)||0);
+          }
+          break;
         }
       }
     }
-    // Also check for "+N天" marker on arrival time
-    var nextDayEl = card.querySelector('[data-testid="next-day-tip"]');
+
+    // ---- day offset: combine multiple sources ----
+    // Source 1: data-testid="next-day-tip" elements
     var dayOffset = 0;
-    if (nextDayEl) {
-      var ndText = (nextDayEl.textContent || "").trim();
+    var nextDayEls = card.querySelectorAll('[data-testid="next-day-tip"]');
+    for (var nd = 0; nd < nextDayEls.length; nd++) {
+      var ndText = (nextDayEls[nd].textContent || "").trim();
       var ndMatch = ndText.match(/\+(\d+)天/);
-      if (ndMatch) dayOffset = parseInt(ndMatch[1], 10);
+      if (ndMatch) {
+        var d = parseInt(ndMatch[1], 10);
+        if (d > dayOffset) dayOffset = d;  // take largest
+      }
+    }
+    // Source 2: standalone +N天 markers in text (computed in time section above)
+    if (dayOffset === 0 && typeof extraDayOffsets !== 'undefined' && extraDayOffsets.length > 0) {
+      dayOffset = extraDayOffsets[extraDayOffsets.length - 1].days;
     }
 
     // ---- airports ----

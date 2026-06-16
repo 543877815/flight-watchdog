@@ -59,16 +59,55 @@ def health():
 
 @app.get("/api/routes")
 def api_routes():
+    """Return all known routes: config.yaml + DB-discovered (ad-hoc --quick scrapes)."""
     config = ConfigManager().load()
-    return [
-        {
+    result = []
+    seen = set()
+
+    for r in config.routes:
+        seen.add(r.route_key)
+        result.append({
             "key": r.route_key,
             "depart": r.depart, "arrive": r.arrive,
             "departCode": r.depart_code, "arriveCode": r.arrive_code,
             "type": r.type,
-        }
-        for r in config.routes
-    ]
+        })
+
+    # Merge routes discovered from DB that aren't in config
+    conn = get_connection()
+    try:
+        if seen:
+            placeholders = ",".join("?" for _ in seen)
+            db_routes = conn.execute(
+                f"SELECT DISTINCT route_key, depart_city, arrive_city FROM flight_prices WHERE route_key NOT IN ({placeholders}) ORDER BY route_key",
+                list(seen),
+            ).fetchall()
+        else:
+            db_routes = conn.execute(
+                "SELECT DISTINCT route_key, depart_city, arrive_city FROM flight_prices ORDER BY route_key"
+            ).fetchall()
+    finally:
+        conn.close()
+
+    from data.cities import get_city_name, is_domestic_route
+    for row in db_routes:
+        rk = row["route_key"]
+        if rk in seen:
+            continue
+        seen.add(rk)
+        dep_code = row["depart_city"]
+        arr_code = row["arrive_city"]
+        dep_name = get_city_name(dep_code) or dep_code
+        arr_name = get_city_name(arr_code) or arr_code
+        rt = "domestic" if is_domestic_route(dep_code, arr_code) else "international"
+        result.append({
+            "key": rk,
+            "depart": dep_name, "arrive": arr_name,
+            "departCode": dep_code, "arriveCode": arr_code,
+            "type": rt,
+        })
+
+    return result
 
 
 # ── Platforms ─────────────────────────────────────────
@@ -120,8 +159,12 @@ def api_flights(
 
     sort_map = {
         "price": "total_price ASC",
+        "price_desc": "total_price DESC",
         "effective_price": "CASE WHEN free_baggage THEN total_price ELSE total_price + 300 END ASC",
         "depart_time": "depart_time ASC",
+        "depart_time_desc": "depart_time DESC",
+        "arrive_time": "arrive_time ASC",
+        "arrive_time_desc": "arrive_time DESC",
         "airline": "airline ASC",
     }
     order = sort_map.get(sortBy, "total_price ASC")
@@ -315,6 +358,18 @@ def api_scrape(data: dict):
                 f["arrive_time"] = _resolve_datetime(arr_raw, dep_date, dep_raw,
                                                       duration_minutes=dur_min,
                                                       explicit_day_offset=day_off)
+                # Note: day_offset is only for arrival — departure stays on search date
+                # Final correction: ensure arrival > departure (actual resolved values)
+                if f["arrive_time"] and f["depart_time"]:
+                    try:
+                        from datetime import timedelta as _td
+                        dep_actual = datetime.strptime(f["depart_time"], "%Y-%m-%d %H:%M")
+                        arr_actual = datetime.strptime(f["arrive_time"], "%Y-%m-%d %H:%M")
+                        while arr_actual <= dep_actual:
+                            arr_actual = arr_actual + _td(days=1)
+                        f["arrive_time"] = arr_actual.strftime("%Y-%m-%d %H:%M")
+                    except ValueError:
+                        pass
 
             inserted = insert_flights(flights)
             duration = (datetime.now() - start).total_seconds()
@@ -395,7 +450,8 @@ def _resolve_datetime(time_str, dep_date, ref_time_str="",
     Priority:
     1. explicit_day_offset from page (+N天 marker in DOM)
     2. duration_minutes: dep_date + dep_time + duration → exact arrival date
-    3. Heuristic: if arr < dep and diff < 12h → next day
+    3. Heuristic: if arr < dep → next day
+    4. Final sanity: keep adding days until arrival > departure
     """
     import re
     if not time_str:
@@ -424,13 +480,14 @@ def _resolve_datetime(time_str, dep_date, ref_time_str="",
         if ref_m:
             dep_mins = int(ref_m.group(1)[:2]) * 60 + int(ref_m.group(1)[3:])
             arr_mins = int(hhmm[:2]) * 60 + int(hhmm[3:])
-            diff = (arr_mins - dep_mins) % (24 * 60)
-            if diff > 0 and diff < 12 * 60 and arr_mins < dep_mins:
+            if arr_mins < dep_mins:
                 offset = 1
 
     try:
+        from datetime import timedelta
         base = datetime.strptime(dep_date, "%Y-%m-%d")
-        actual = base + __import__('datetime').timedelta(days=offset)
+
+        actual = base + timedelta(days=offset)
         return actual.strftime("%Y-%m-%d") + " " + hhmm
     except ValueError:
         return dep_date + " " + hhmm

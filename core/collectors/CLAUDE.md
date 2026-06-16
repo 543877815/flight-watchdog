@@ -56,4 +56,6 @@ Extraction handles both with fallback regex.
 
 ## Qunar, Ctrip, Tongcheng
 
-Not yet verified against live pages. Use the same `json.dumps()` encoding strategy. See `domain-skills/` for per-platform exploration notes.
+**Qunar / Ctrip**: Not yet verified against live pages. Use the same `json.dumps()` encoding strategy. See `domain-skills/` for per-platform exploration notes.
+
+**Tongcheng (ly.com)**: Verified 2026-06-16 (SHA→BJS). Nuxt.js SSR with anti-bot (jy.17u.cn recaptcha). Primary data from `window.__NUXT__.state.book1.flightLists[]`. SSR provides 1 preview flight; client-side API calls may be blocked in CDP context. DOM `.flight-item` fallback available.

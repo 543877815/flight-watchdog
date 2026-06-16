@@ -127,10 +127,14 @@ a.book-link:hover{text-decoration:underline}
         <option value="18-24">Evening (18:00-24:00)</option>
       </select>
       <select id="fSort" onchange="loadFlights()">
-        <option value="price">Price (lowest)</option>
-        <option value="effective_price">Effective Price (with baggage)</option>
-        <option value="depart_time">Departure Time</option>
-        <option value="airline">Airline</option>
+        <option value="price">Price ↑ (lowest)</option>
+        <option value="price_desc">Price ↓ (highest)</option>
+        <option value="effective_price">Effective Price ↑</option>
+        <option value="depart_time">Departure ↑ (earliest)</option>
+        <option value="depart_time_desc">Departure ↓ (latest)</option>
+        <option value="arrive_time">Arrival ↑ (earliest)</option>
+        <option value="arrive_time_desc">Arrival ↓ (latest)</option>
+        <option value="airline">Airline (A-Z)</option>
       </select>
       <span id="flightCount" style="font-size:12px;color:#888;margin-left:auto"></span>
     </div>
@@ -142,6 +146,7 @@ a.book-link:hover{text-decoration:underline}
 const API = '';
 let currentRoute = '';
 let trendChart, compareChart, timeChart;
+let tableSort = {col: null, asc: true};  // column header click-to-sort state
 
 function initCharts() {
   trendChart = echarts.init(document.getElementById('trendChart'));
@@ -283,12 +288,16 @@ async function loadCompare(){
       yAxis:{type:'value',axisLabel:{formatter:v=>'CNY '+(v/1000).toFixed(0)+'k'}},
       series:[
         {name:'Min Price',type:'bar',data:pf.map(p=>p.min_price),itemStyle:{color:'#059669'},label:{show:true,position:'top',fontSize:10,formatter:p=>'CNY '+p.value.toLocaleString()}},
-        {name:'Avg Price',type:'bar',data:pf.map(p=>Math.round(p.avg_price)),itemStyle:{color:'#93c5fd'}},
+        {name:'Avg Price',type:'bar',data:pf.map(p=>Math.round(p.avg_price)),itemStyle:{color:'#93c5fd'},label:{show:true,position:'top',fontSize:10,formatter:p=>'CNY '+p.value.toLocaleString()}},
       ]
     });
   }catch(e){}
 }
 
+function sortBy(col){
+  if(tableSort.col===col){tableSort.asc=!tableSort.asc}else{tableSort.col=col;tableSort.asc=true}
+  loadFlights();
+}
 async function loadFlights(){
   try{
     const params=new URLSearchParams({limit:300,sortBy:document.getElementById('fSort').value});
@@ -317,13 +326,44 @@ async function loadFlights(){
       });
     }
 
+    // Client-side sort by clicked header
+    if (tableSort.col) {
+      const col = tableSort.col, asc = tableSort.asc;
+      const cmp = (a, b) => {
+        let va, vb;
+        if (col === 'price') { va = a.total_price || 0; vb = b.total_price || 0; return asc ? va - vb : vb - va; }
+        if (col === 'depart') { va = a.depart_time || ''; vb = b.depart_time || ''; return asc ? va.localeCompare(vb) : vb.localeCompare(va); }
+        if (col === 'arrive') { va = a.arrive_time || ''; vb = b.arrive_time || ''; return asc ? va.localeCompare(vb) : vb.localeCompare(va); }
+        if (col === 'stops') { va = a.stops || 0; vb = b.stops || 0; return asc ? va - vb : vb - va; }
+        if (col === 'baggage') { va = a.free_baggage ? 1 : 0; vb = b.free_baggage ? 1 : 0; return asc ? vb - va : va - vb; }
+        return 0;
+      };
+      flights.sort(cmp);
+    }
+
     document.getElementById('flightCount').textContent=`${flights.length} flights`;
     if(!flights.length){document.getElementById('flightTable').innerHTML='<div class="empty">No flights found. Try scraping first.</div>';return}
     const direct=flights.filter(f=>f.stops===0&&f.flight_no);
     const connBag=flights.filter(f=>f.stops>0&&f.free_baggage);
     const connNoBag=flights.filter(f=>f.stops>0&&!f.free_baggage);
-    const sorted=[...direct,...connBag,...connNoBag];
-    let html='<table><thead><tr><th>#</th><th>Platform</th><th>Airline</th><th>Flight</th><th>Depart</th><th>Arrive</th><th>Stops</th><th>Price</th><th>Baggage</th><th>Book</th></tr></thead><tbody>';
+
+    // Build arrow indicators for sortable headers
+    const arrow = (col) => {
+      if (tableSort.col !== col) return '<span class="arrow" style="color:#ccc">↕</span>';
+      return tableSort.asc ? '<span class="arrow">▲</span>' : '<span class="arrow">▼</span>';
+    };
+
+    let html=`<table><thead><tr>
+      <th>#</th><th>Platform</th><th>Airline</th><th>Flight</th>
+      <th onclick="sortBy('depart')">Depart ${arrow('depart')}</th>
+      <th onclick="sortBy('arrive')">Arrive ${arrow('arrive')}</th>
+      <th onclick="sortBy('stops')">Stops ${arrow('stops')}</th>
+      <th onclick="sortBy('price')">Price ${arrow('price')}</th>
+      <th onclick="sortBy('baggage')">Baggage ${arrow('baggage')}</th>
+      <th>Book</th></tr></thead><tbody>`;
+
+    // If header sort active, keep sorted order; otherwise group by category
+    const sorted = tableSort.col ? flights : [...direct, ...connBag, ...connNoBag];
     sorted.forEach((f,i)=>{
       const stopsB=f.stops===0?'<span class="badge bg-direct">Direct</span>':`<span class="badge bg-connect">${f.stops} stop</span>`;
       let bgB;

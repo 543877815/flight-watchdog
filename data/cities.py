@@ -48,6 +48,8 @@ NAME_TO_IATA: dict[str, str] = {
     "名古屋": "NGO", "日本名古屋": "NGO",
     "札幌": "SPK",   "日本札幌": "SPK",
     "福冈": "FUK",   "日本福冈": "FUK",
+    "首尔": "SEL",   "韩国首尔": "SEL", "汉城": "SEL",
+    "仁川": "SEL",   "韩国": "SEL",     "seoul": "SEL",
     "冲绳": "OKA",   "日本冲绳": "OKA",
 
     # 韩国
@@ -92,6 +94,7 @@ NAME_TO_IATA: dict[str, str] = {
 IATA_INFO: dict[str, dict] = {
     "SHA": {"name_zh": "上海",      "name_en": "Shanghai",      "country": "CN", "is_china": True},
     "BJS": {"name_zh": "北京",      "name_en": "Beijing",       "country": "CN", "is_china": True},
+    "PEK": {"name_zh": "北京",      "name_en": "Beijing",       "country": "CN", "is_china": True},
     "CAN": {"name_zh": "广州",      "name_en": "Guangzhou",     "country": "CN", "is_china": True},
     "SZX": {"name_zh": "深圳",      "name_en": "Shenzhen",      "country": "CN", "is_china": True},
     "CTU": {"name_zh": "成都",      "name_en": "Chengdu",       "country": "CN", "is_china": True},
@@ -122,6 +125,7 @@ IATA_INFO: dict[str, dict] = {
     "NGO": {"name_zh": "名古屋",    "name_en": "Nagoya",        "country": "JP", "is_china": False},
     "SPK": {"name_zh": "札幌",      "name_en": "Sapporo",       "country": "JP", "is_china": False},
     "FUK": {"name_zh": "福冈",      "name_en": "Fukuoka",       "country": "JP", "is_china": False},
+    "SEL": {"name_zh": "首尔",      "name_en": "Seoul",          "country": "KR", "is_china": False},
     "OKA": {"name_zh": "冲绳",      "name_en": "Okinawa",       "country": "JP", "is_china": False},
 
     "SEL": {"name_zh": "首尔",      "name_en": "Seoul",         "country": "KR", "is_china": False},
@@ -160,7 +164,9 @@ IATA_INFO: dict[str, dict] = {
 # 当前所有平台均使用标准 IATA 三字码
 
 PLATFORM_OVERRIDES: dict[str, dict[str, str]] = {
-    # "qunar": {"SHA": "SHA_DOMESTIC"},  # 示例：如果去哪儿用特殊码
+    "tongcheng": {
+        "BJS": "PEK",  # 同程用 PEK 而非 BJS
+    },
 }
 
 

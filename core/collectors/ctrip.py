@@ -1,4 +1,9 @@
-"""携程 (flights.ctrip.com) 机票采集器。"""
+"""携程 (flights.ctrip.com) 机票采集器。
+
+URL pattern (user-verified):
+  oneway:  …/online/list/oneway-sha-can?depdate=2026-06-18&cabin=y_s_c_f&adult=1&child=0&infant=0
+  round:   …/online/list/round-sha-can?depdate=2026-06-18_2026-06-21&cabin=y_s_c_f&adult=1&child=0&infant=0
+"""
 
 from datetime import datetime
 
@@ -12,173 +17,220 @@ class CtripCollector(BaseCollector):
     def build_search_url(self, route: RouteConfig) -> str:
         """构建携程搜索 URL。"""
         travel_date = route.travel_date or datetime.now().strftime("%Y-%m-%d")
+        dep_iata = route.depart_code.lower()
+        arr_iata = route.arrive_code.lower()
 
-        if route.type == "domestic":
-            base = "https://flights.ctrip.com/international/search/domestic"
+        if route.is_round_trip and route.return_date:
+            trip_type = "round"
+            depdate = f"{travel_date}_{route.return_date}"
         else:
-            base = "https://flights.ctrip.com/international/search"
+            trip_type = "oneway"
+            depdate = travel_date
 
         return (
-            f"{base}?"
-            f"dcity={route.depart_code}"
-            f"&acity={route.arrive_code}"
-            f"&ddate={travel_date}"
-            f"&adult=1&child=0&infant=0"
+            f"https://flights.ctrip.com/online/list/"
+            f"{trip_type}-{dep_iata}-{arr_iata}"
+            f"?depdate={depdate}"
+            f"&cabin=y_s_c_f&adult=1&child=0&infant=0"
         )
 
     def extract_flights_js(self) -> str:
-        """返回携程搜索结果提取 JS。"""
+        """返回携程搜索结果提取 JS。
+
+        Ctrip uses React; DOM selectors may vary. Use multi-strategy detection.
+        """
         return r"""
 (function() {
-  const selectors = [
-    ".flight-item",
-    ".airline-item",
-    "[class*=flightCard]",
-    "[class*=flight-box]",
-    ".list-box > div",
-    "[class*=searchResult] .item",
-    "[class*=result-item]",
+  // ---- Strategy 1: try known Ctrip selectors ----
+  var selectors = [
+    "[class*=flight-item]", "[class*=FlightItem]",
+    "[class*=flight-box]", "[class*=FlightBox]",
+    "[class*=airline-item]", "[class*=AirlineItem]",
+    "[class*=list-item]", "[class*=ListItem]",
+    "[class*=card]", "[class*=Card]",
+    "[class*=product]", "[class*=Product]",
   ];
 
-  let cards = [];
-  for (const sel of selectors) {
-    try {
-      const found = Array.from(document.querySelectorAll(sel));
-      if (found.length >= 2) { cards = found; break; }
-    } catch(e) {}
-  }
-
-  if (cards.length === 0) {
-    cards = Array.from(document.querySelectorAll("div"))
-      .filter(d => {
-        const t = (d.innerText || "").replace(/\s+/g, " ");
-        return t.match(/¥\d{3,}/) && t.match(/\d{2}:\d{2}/)
-          && t.length > 60 && t.length < 600
-          && d.children.length >= 3;
-      });
-  }
-
-  if (cards.length === 0) {
-    return JSON.stringify([]);
-  }
-
-  return JSON.stringify(extractCtripFlights(cards));
-})();
-
-function extractCtripFlights(cards) {
-  return cards.slice(0, 30).map(el => {
-    const t = (el.innerText || "").replace(/\s+/g, " ");
-
-    const cleaned = t
-      .replace(/\d{1,3}(?:,\d{3})+/g, "")
-      .replace(/\d+条[点评]/g, "")
-      .replace(/\d+人[员]/g, "");
-
-    const flightNoMatch = t.match(/([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/);
-    const flightNo = flightNoMatch ? flightNoMatch[0] : "";
-
-    let airline = "";
-    if (flightNo) {
-      const idx = t.indexOf(flightNo);
-      const before = t.substring(Math.max(0, idx - 25), idx).trim();
-      const airlineMatch = before.match(
-        /([一-鿿]{2,8}(?:航空|航|线)|(?:China|Air|Eastern|Southern|Spring|Hainan|Shenzhen|Xiamen)[A-Za-z ]{2,20})/
-      );
-      airline = airlineMatch ? airlineMatch[1] : before.split(/[\s,，]+/).pop() || "";
+  var cards = [];
+  for (var s = 0; s < selectors.length; s++) {
+    var els = document.querySelectorAll(selectors[s]);
+    if (els.length >= 5) {
+      cards = Array.from(els);
+      break;
     }
+  }
 
-    const times = t.match(/(\d{1,2}:\d{2})/g) || [];
-    const departTime = times[0] || "";
-    const arriveTime = times.length >= 2 ? times[times.length - 1] : "";
-
-    const priceMatches = (cleaned.match(/¥\s*(\d{3,}(?:,\d{3})*)/g) || [])
-      .map(s => parseInt(s.replace(/[^\d]/g, ""), 10))
-      .filter(n => n > 10 && n < 999999);
-    const price = priceMatches.length > 0 ? Math.min(...priceMatches) : 0;
-    const totalPrice = priceMatches.length > 0
-      ? priceMatches.reduce((a, b) => a > b ? a : b, 0)
-      : 0;
-
-    const taxMatch = t.match(/(?:机建[燃油]*|税费?)[：:]*\s*[¥￥]\s*(\d+)/);
-    const tax = taxMatch ? parseInt(taxMatch[1], 10) : (
-      totalPrice > price ? totalPrice - price : null
-    );
-
-    const stopsMatch = t.match(/(经停|中转|转机)(\d+)?/);
-    const stops = stopsMatch ? (parseInt(stopsMatch[2] || "1", 10)) : 0;
-
-    const stopCities = [];
-    const stopCityRegex = /(?:经停|中转|转机)([一-鿿]{2,6}(?:[，,][一-鿿]{2,6})*)/g;
-    let sm;
-    while ((sm = stopCityRegex.exec(t)) !== null) {
-      stopCities.push(...sm[1].split(/[，,]/));
-    }
-
-    const baggagePatterns = [
-      /(?:免费|含)(?:托运)?行李[：:]?\s*(\d+kg(?:\s*×\s*\d+)?)/,
-      /行李额[：:]?\s*(\d+kg(?:\s*[×xX]\s*\d+)?)/,
-      /(无免费(?:托运行李|行李额))/,
-      /(\d+kg)\s*(?:免费)?/,
-    ];
-
-    let freeBaggage = false;
-    let baggageWeight = "";
-    let baggageDetail = "";
-
-    for (const pattern of baggagePatterns) {
-      const match = t.match(pattern);
-      if (match) {
-        if (match[0].includes("无免费")) {
-          freeBaggage = false;
-          baggageDetail = match[0];
-        } else {
-          freeBaggage = true;
-          baggageWeight = match[1] || "";
-          baggageDetail = match[0];
+  // ---- Strategy 2: text-based fallback ----
+  if (cards.length < 5) {
+    var allDivs = document.querySelectorAll("div");
+    var seen = [];
+    for (var i = 0; i < allDivs.length; i++) {
+      var t = (allDivs[i].textContent || "").replace(/\s+/g, " ");
+      if (t.match(/[¥￥]\s*\d{3,}/) && t.match(/\d{2}:\d{2}/) && t.length > 60 && t.length < 800) {
+        // Avoid nested: skip if parent is already in the list
+        var parent = allDivs[i].parentElement;
+        var skip = false;
+        while (parent) {
+          if (seen.indexOf(parent) >= 0) { skip = true; break; }
+          parent = parent.parentElement;
         }
+        if (!skip) {
+          seen.push(allDivs[i]);
+          cards.push(allDivs[i]);
+        }
+      }
+    }
+    cards = cards.slice(0, 60);
+  }
+
+  var results = [];
+  var seenKeys = {};
+
+  cards.forEach(function(card) {
+    var text = (card.textContent || card.innerText || "").replace(/\s+/g, " ");
+    if (text.length < 40) return;
+
+    // ---- price ----
+    var priceMatches = (text.match(/[¥￥]\s*(\d{3,}(?:,\d{3})*)/g) || [])
+      .map(function(s) { return parseInt(s.replace(/[^\d]/g, ""), 10); })
+      .filter(function(n) { return n > 10; });
+    var price = priceMatches[0] || 0;
+    if (!price || price < 10) return;
+
+    // ---- flight number ----
+    var allFlightNos = [];
+    var fnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/g;
+    var fnm;
+    while ((fnm = fnRegex.exec(text)) !== null) {
+      var c = fnm[0];
+      if (/^\d{2}:\d{2}$/.test(c)) continue;
+      if (/^\d{4,}$/.test(c)) continue;
+      allFlightNos.push(c);
+    }
+    var flightNo = allFlightNos[0] || "";
+
+    // Dedup
+    var dedupKey = flightNo || (price + "_" + text.substring(0, 40));
+    if (seenKeys[dedupKey]) return;
+    seenKeys[dedupKey] = true;
+
+    // ---- airline ----
+    var airline = "";
+    if (flightNo) {
+      var idx = text.indexOf(flightNo);
+      if (idx > 0) {
+        var before = text.substring(Math.max(0, idx - 25), idx);
+        var m = before.match(/([一-鿿]{2,8}(?:航空|航)(?:[｜|][一-鿿]{2,8}(?:航空|航))?)/);
+        if (m) airline = m[1];
+        if (!airline) {
+          var m2 = before.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s*$/);
+          if (m2) airline = m2[1];
+        }
+      }
+    }
+    if (!airline) {
+      var airMatch = text.match(/([一-鿿]{2,8}(?:航空|航))/);
+      if (airMatch) airline = airMatch[1];
+    }
+
+    // ---- times ----
+    var timeRegex = /(\d{2}:\d{2})/g;
+    var allTimes = [];
+    var tm;
+    while ((tm = timeRegex.exec(text)) !== null) {
+      allTimes.push(tm[1]);
+    }
+    var departTime = allTimes[0] || "";
+    var arriveTime = allTimes.length >= 2 ? allTimes[allTimes.length - 1] : "";
+
+    // ---- duration ----
+    var duration = "";
+    var durationMinutes = 0;
+    var durMatch = text.match(/(\d+)h(\d+)m?/i);
+    if (!durMatch) durMatch = text.match(/(\d+)时(\d+)?分?/);
+    if (durMatch) {
+      var dh = parseInt(durMatch[1], 10) || 0;
+      var dm = parseInt(durMatch[2], 10) || 0;
+      durationMinutes = dh * 60 + dm;
+      duration = dh + "h" + (dm > 0 ? dm + "m" : "");
+    }
+
+    // ---- day offset: +N天 ----
+    var dayOffset = 0;
+    var ndMatches = text.match(/\+(\d+)天/g);
+    if (ndMatches) {
+      for (var nd = 0; nd < ndMatches.length; nd++) {
+        var d = parseInt(ndMatches[nd].match(/\d+/)[0], 10);
+        if (d > dayOffset) dayOffset = d;
+      }
+    }
+
+    // ---- stops ----
+    var stops = 0;
+    if (text.indexOf("中转") >= 0 || text.indexOf("经停") >= 0 || text.indexOf("转机") >= 0) {
+      stops = 1;
+      var stopsMatch = text.match(/(\d)程/);
+      if (stopsMatch) stops = parseInt(stopsMatch[1], 10) - 1;
+    }
+
+    // ---- baggage ----
+    var freeBaggage = false;
+    var baggageWeight = "";
+    var baggageDetail = "";
+    if (/免费托运行李/.test(text) || /含\d+kg/.test(text) || /免费行李/.test(text)) {
+      freeBaggage = true;
+      var kgMatch = text.match(/(\d+)kg/i);
+      if (kgMatch) baggageWeight = kgMatch[1] + "kg";
+      baggageDetail = "含托运行李";
+    } else if (/无免费行李|无免费托运|不含托运|无行李/.test(text)) {
+      freeBaggage = false;
+      baggageDetail = "无免费行李";
+    } else if (flightNo) {
+      var budgetCodes = ['9C','PN','GS','8L','G5','KN','EU','AQ','DR','NS'];
+      var code = flightNo.substring(0,2).toUpperCase();
+      if (budgetCodes.indexOf(code) >= 0) {
+        freeBaggage = false;
+        baggageDetail = code + " inferred: budget";
+      } else if (/^[A-Z]{2}$/.test(code)) {
+        freeBaggage = true;
+        baggageDetail = code + " inferred: full-service";
+      }
+    }
+
+    // ---- cabin ----
+    var cabinMatch = text.match(/(经济舱|商务舱|头等舱|公务舱|超经|超级经济舱)/);
+    var cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
+
+    // ---- booking link ----
+    var bookingUrl = "";
+    var links = card.querySelectorAll("a");
+    for (var k = 0; k < links.length; k++) {
+      var href = links[k].href || "";
+      if (href.indexOf("ctrip.com") >= 0 && href.length > 60) {
+        bookingUrl = href;
         break;
       }
     }
 
-    const baggageIcon = el.querySelector("[class*=baggage], [class*=luggage], [class*=行李]");
-    if (!baggageDetail && baggageIcon) {
-      const iconText = baggageIcon.innerText || "";
-      if (!/无/.test(iconText)) {
-        freeBaggage = true;
-        baggageDetail = iconText.trim();
-        const kgMatch = iconText.match(/(\d+kg(?:\s*×\s*\d+)?)/);
-        if (kgMatch) baggageWeight = kgMatch[1];
-      }
-    }
-
-    const cabinMatch = t.match(/(经济舱|商务舱|头等舱|公务舱|超经|超级经济舱|明珠经济舱)/);
-    const cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
-
-    let bookingUrl = "";
-    const link = el.querySelector("a[href*='booking'], a[href*='flight']");
-    if (link) {
-      bookingUrl = link.href;
-    } else {
-      const parentLink = el.closest("a[href]");
-      if (parentLink) bookingUrl = parentLink.href;
-    }
-
-    return {
-      airline: airline.trim(),
+    results.push({
+      airline: airline,
       flight_no: flightNo,
       depart_time: departTime,
       arrive_time: arriveTime,
-      price: price || totalPrice,
-      tax: tax,
-      total_price: totalPrice || price,
+      price: price,
+      total_price: price,
       stops: stops,
-      stop_cities: stopCities,
+      duration: duration,
+      duration_minutes: durationMinutes,
+      day_offset: dayOffset,
       free_baggage: freeBaggage,
       baggage_weight: baggageWeight,
       baggage_detail: baggageDetail,
       cabin_class: cabinClass,
       booking_url: bookingUrl,
-    };
+    });
   });
-}
+
+  return JSON.stringify(results);
+})();
 """

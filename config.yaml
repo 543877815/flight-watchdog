@@ -29,6 +29,7 @@ platforms:
   - fliggy
   - qunar
   - ctrip
+  - tongcheng
 
 # 微信推送配置（双通道互备）
 notification:

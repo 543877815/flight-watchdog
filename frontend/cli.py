@@ -124,14 +124,14 @@ def cmd_query_route(route_key: str, config: dict):
               f"{p.get('baggage_tip','')}")
 
 
-def cmd_quick(depart: str, arrive: str, dep_date: str, ret_date: str = None):
+def cmd_quick(depart: str, arrive: str, dep_date: str, ret_date: str = None, platform: str = "fliggy"):
     """快速查询：指定城市+日期，直接调用飞猪采集器并在终端展示结果。
 
     用法: python main.py --quick HKG MEL 2026-09-25 [--return 2026-09-28]
     """
     from data.cities import resolve_city, get_city_name
     from data.models import RouteConfig
-    from core.collectors.fliggy import FliggyCollector
+    from core.collectors import get_collector
 
     dep_code = resolve_city(depart)
     arr_code = resolve_city(arrive)
@@ -147,20 +147,29 @@ def cmd_quick(depart: str, arrive: str, dep_date: str, ret_date: str = None):
         type=route_type, travel_date=dep_date, return_date=ret_date,
     )
 
-    collector = FliggyCollector({})
+    collector = get_collector(platform, {})
+    if collector is None:
+        print(f"[quick] Unknown platform: {platform}")
+        from core.collectors import COLLECTOR_REGISTRY
+        print(f"[quick] Available: {list(COLLECTOR_REGISTRY.keys())}")
+        return
+
     url = collector.build_search_url(route)
+    extract_js = collector.extract_flights_js()
     print(f"[quick] {dep_name}({dep_code}) -> {arr_name}({arr_code})  {dep_date}")
+    print(f"[quick]   platform: {platform}")
     if ret_date:
         print(f"[quick]   round-trip, return: {ret_date}")
     print(f"[quick]   type: {route_type}")
     print(f"[quick]   URL: {url}")
 
     print("\n[quick] Launching browser-harness...\n")
-    _run_quick_harness(url, dep_code, arr_code, route.route_key, dep_date)
+    _run_quick_harness(url, extract_js, dep_code, arr_code, route.route_key, dep_date, platform)
 
 
-def _run_quick_harness(url: str, dep_code: str = "", arr_code: str = "",
-                       route_key: str = "", dep_date: str = ""):
+def _run_quick_harness(url: str, extract_js: str = "", dep_code: str = "",
+                       arr_code: str = "", route_key: str = "", dep_date: str = "",
+                       platform: str = "fliggy"):
     """Execute a single browser-harness query, store in DB, and display results."""
     import json, subprocess, sys
     from pathlib import Path
@@ -169,14 +178,27 @@ def _run_quick_harness(url: str, dep_code: str = "", arr_code: str = "",
 
     project_root = Path(__file__).resolve().parent.parent
 
-    # Load the extraction JS from the collector
-    from core.collectors.fliggy import FliggyCollector
-    extract_js = FliggyCollector({}).extract_flights_js()
+    # If no extract_js provided, fall back to Fliggy
+    if not extract_js:
+        from core.collectors import get_collector
+        collector = get_collector("fliggy", {})
+        extract_js = collector.extract_flights_js() if collector else ""
 
-    # Build harness script — include click+wait for detail panels, same as pipeline
-    harness = f"""
-search_url = {json.dumps(url)}
-extract_js = {json.dumps(extract_js)}
+    # Build harness script with pagination support
+    # CRITICAL: all non-ASCII must go through json.dumps() or browser-harness stdin pipe breaks
+    _u = json.dumps(url)
+    _e = json.dumps(extract_js)
+    _flight_detail = json.dumps("航班详情")
+    _next_page = json.dumps("下一页")
+    _is_fliggy = "True" if platform == "fliggy" else "False"
+    # Ctrip/Tongcheng use infinite scroll; others use click-next-page
+    _is_ctrip = "True" if platform == "ctrip" else "False"
+    _is_tongcheng = "True" if platform == "tongcheng" else "False"
+    harness = (
+"""search_url = %(url)s
+extract_js = %(extract)s
+_flight_detail = %(fd)s
+_next_page = %(np)s
 
 tid = new_tab(search_url)
 try:
@@ -184,34 +206,94 @@ try:
     import time
     time.sleep(10)
 
-    # Phase 1: expand detail panels
-    click_js = '\\n'.join([
-        '(function(){{',
-        'var btns=document.querySelectorAll("[class*=J_Btn_FlightDetail]");',
-        'for(var i=0;i<btns.length;i++){{try{{btns[i].click()}}catch(e){{}}}}',
-        'var spans=document.querySelectorAll("span");',
-        'for(var j=0;j<spans.length;j++){{',
-        'if((spans[j].textContent||"").trim()==="\\\\u822a\\\\u73ed\\\\u8be6\\\\u60c5"){{',
-        'try{{spans[j].click()}}catch(e){{}}}}}}',
-        'return btns.length;',
-        '}})()'
-    ])
-    js(click_js)
-    time.sleep(4)
+    # Phase 1: expand detail panels (Fliggy only)
+    if %(is_fliggy)s:
+        js('(function(fd){'
+          'var btns=document.querySelectorAll("[class*=J_Btn_FlightDetail]");'
+          'for(var i=0;i<btns.length;i++){try{btns[i].click()}catch(e){}}'
+          'var spans=document.querySelectorAll("span");'
+          'for(var j=0;j<spans.length;j++){'
+          'if((spans[j].textContent||"").trim()===fd){'
+          'try{spans[j].click()}catch(e){}}}'
+          'return btns.length;'
+          '})(%(fd)s)')
+        time.sleep(4)
 
-    # Phase 2: extract
-    result = js(extract_js)
+    # Phase 1b: scroll to load more (Ctrip/Tongcheng infinite scroll)
+    if %(is_ctrip)s or %(is_tongcheng)s:
+        for _ in range(10):
+            js('window.scrollTo(0, document.body.scrollHeight);'
+               'var el=document.querySelector("[class*=scroll]")||document.querySelector("[class*=list]");'
+               'if(el)el.scrollTop=el.scrollHeight')
+            time.sleep(2)
+
     import json as _json
-    if isinstance(result, str):
-        flights = _json.loads(result)
-    else:
-        flights = result if isinstance(result, list) else []
+    all_flights = []
+    seen_keys = set()
+    max_pages = 5
+    page = 0
 
-    print("FLIGHTS_COUNT:" + str(len(flights)))
-    print(_json.dumps(flights, ensure_ascii=False))
+    while page < max_pages:
+        page += 1
+        time.sleep(2)
+
+        # Phase 2: extract current page
+        result = js(extract_js)
+        if isinstance(result, str):
+            flights = _json.loads(result)
+        else:
+            flights = result if isinstance(result, list) else []
+
+        # Dedup across pages
+        new_count = 0
+        for f in flights:
+            key = f.get("flight_no") or (str(f.get("price",0)) + "_" + str(f.get("depart_time",""))[:5])
+            if key not in seen_keys:
+                seen_keys.add(key)
+                all_flights.append(f)
+                new_count += 1
+        print("PAGE:" + str(page) + " raw:" + str(len(flights)) + " new:" + str(new_count))
+
+        if len(flights) < 10:
+            break
+
+        # Phase 3a: Ctrip/Tongcheng - scroll more
+        if %(is_ctrip)s or %(is_tongcheng)s:
+            for _ in range(3):
+                js('window.scrollTo(0, document.body.scrollHeight);'
+                   'var el=document.querySelector("[class*=scroll]")||document.querySelector("[class*=list]");'
+                   'if(el)el.scrollTop=el.scrollHeight')
+                time.sleep(2)
+            continue
+
+        # Phase 3b: Others - click next page
+        clicked = js('(function(np){'
+          'var links = document.querySelectorAll(".page-link");'
+          'for (var i=0; i<links.length; i++) {'
+            'if ((links[i].textContent||"").indexOf(np) >= 0) {'
+              'links[i].click(); return true;'
+            '}'
+          '}'
+          'var nb = document.querySelector(".next:not(.disabled)");'
+          'if (nb) { nb.click(); return true; }'
+          'var all = document.querySelectorAll("*");'
+          'for (var j=0; j<all.length; j++) {'
+            'if ((all[j].textContent||"").indexOf(np) >= 0 && all[j].children.length === 0) {'
+              'all[j].parentElement.click(); return true;'
+            '}'
+          '}'
+          'return false;'
+        '})(' + json.dumps(_next_page) + ')')
+        if not clicked:
+            break
+        time.sleep(5)
+
+    print("FLIGHTS_COUNT:" + str(len(all_flights)))
+    print(_json.dumps(all_flights, ensure_ascii=False))
 finally:
     cdp("Target.closeTarget", targetId=tid)
-"""
+""" % {"url": _u, "extract": _e, "is_fliggy": _is_fliggy, "is_ctrip": _is_ctrip,
+       "is_tongcheng": _is_tongcheng, "fd": _flight_detail, "np": _next_page})
 
     # Find browser-harness
     import shutil
@@ -258,7 +340,7 @@ finally:
             from data.storage import insert_flights
 
             for f in flights:
-                f.setdefault("platform", "fliggy")
+                f.setdefault("platform", platform)
                 f.setdefault("depart_city", dep_code)
                 f.setdefault("arrive_city", arr_code)
                 f.setdefault("route_key", route_key)
@@ -273,12 +355,23 @@ finally:
                 arr_raw = f.get("arrive_time", "")
                 dur_min = f.get("duration_minutes", 0)
                 day_off = f.get("day_offset", 0)
-                f["depart_time"] = _resolve_datetime(dep_raw, dep_date, dep_raw,
-                                                      duration_minutes=dur_min,
-                                                      explicit_day_offset=day_off)
+                # Departure: don't pass duration/offset — it stays on search date
+                f["depart_time"] = _resolve_datetime(dep_raw, dep_date)
+                # Arrival: use duration + day_offset to compute correct date
                 f["arrive_time"] = _resolve_datetime(arr_raw, dep_date, dep_raw,
                                                       duration_minutes=dur_min,
                                                       explicit_day_offset=day_off)
+                # Final correction: if arrive <= depart (using actual resolved values),
+                # keep adding days. Handles cases where departure itself is next-day.
+                if f["arrive_time"] and f["depart_time"]:
+                    try:
+                        dep_dt_actual = dt.strptime(f["depart_time"], "%Y-%m-%d %H:%M")
+                        arr_dt_actual = dt.strptime(f["arrive_time"], "%Y-%m-%d %H:%M")
+                        while arr_dt_actual <= dep_dt_actual:
+                            arr_dt_actual = arr_dt_actual + __import__('datetime').timedelta(days=1)
+                        f["arrive_time"] = arr_dt_actual.strftime("%Y-%m-%d %H:%M")
+                    except ValueError:
+                        pass
 
             inserted = insert_flights(flights)
             print(f"[quick] Stored {inserted} new records in database")
@@ -326,7 +419,7 @@ def _resolve_datetime(time_str, dep_date, ref_time_str="",
             dep_mins = int(ref_m.group(1)[:2]) * 60 + int(ref_m.group(1)[3:])
             arr_mins = int(hhmm[:2]) * 60 + int(hhmm[3:])
             diff = (arr_mins - dep_mins) % (24 * 60)
-            if diff > 0 and diff < 12 * 60 and arr_mins < dep_mins:
+            if diff > 0 and arr_mins < dep_mins:
                 offset = 1
 
     try:
@@ -437,9 +530,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--route", type=str, metavar="KEY",
                         help="查询航线数据，如 SHA-BJS")
     parser.add_argument("--quick", nargs=3, metavar=("DEP", "ARR", "DATE"),
-                        help="快速查询飞猪航班，如：--quick HKG MEL 2026-09-25")
+                        help="快速查询航班，如：--quick HKG MEL 2026-09-25")
     parser.add_argument("--return", dest="ret_date", type=str, metavar="DATE",
                         help="返程日期（配合 --quick 使用）")
+    parser.add_argument("--platform", dest="platform", type=str, default="fliggy",
+                        help="平台选择 (fliggy/qunar/ctrip，默认 fliggy)")
     parser.add_argument("--no-push", action="store_true",
                         help="不推送（配合 --run 使用）")
     parser.add_argument("--debug", action="store_true",
@@ -496,7 +591,7 @@ def main():
 
     if args.quick:
         depart, arrive, dep_date = args.quick
-        cmd_quick(depart, arrive, dep_date, args.ret_date)
+        cmd_quick(depart, arrive, dep_date, args.ret_date, args.platform)
         return
 
     # 无参数：显示帮助

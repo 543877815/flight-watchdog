@@ -1,9 +1,19 @@
-"""去哪儿 (flight.qunar.com) 机票采集器。"""
+"""去哪儿 (flight.qunar.com) 机票采集器。
+
+URL pattern (user-verified):
+  domestic:   …/oneway_list.htm?searchDepartureAirport=上海&searchArrivalAirport=深圳
+              &searchDepartureTime=2026-06-15&searchArrivalTime=2026-06-18
+              &nextNDays=0&startSearch=true&fromCode=SHA&toCode=SZX
+              &from=flight_dom_search&lowestPrice=null
+  international: expected similar but with different `from=` value
+"""
 
 from datetime import datetime
+from urllib.parse import quote
 
 from .base import BaseCollector
 from data.models import RouteConfig
+from data.cities import get_city_name
 
 
 class QunarCollector(BaseCollector):
@@ -12,136 +22,205 @@ class QunarCollector(BaseCollector):
     def build_search_url(self, route: RouteConfig) -> str:
         """构建去哪儿搜索 URL。"""
         travel_date = route.travel_date or datetime.now().strftime("%Y-%m-%d")
+        depart_name = get_city_name(route.depart_code, lang="zh")
+        arrive_name = get_city_name(route.arrive_code, lang="zh")
+
+        # Default arrival time = departure + 3 days (Qunar requires it even for one-way)
+        from datetime import timedelta
+        arr_date = route.return_date or (
+            datetime.strptime(travel_date, "%Y-%m-%d") + timedelta(days=3)
+        ).strftime("%Y-%m-%d")
 
         if route.type == "domestic":
-            return (
-                f"https://flight.qunar.com/site/oneway_list.htm?"
-                f"fromDeparture={route.depart_code}"
-                f"&toDeparture={route.arrive_code}"
-                f"&fromDate={travel_date}"
-                f"&from=fi_home_search"
-            )
+            page = "oneway_list.htm"
         else:
-            return (
-                f"https://flight.qunar.com/site/oneway_list.htm?"
-                f"from={route.depart_code}"
-                f"&to={route.arrive_code}"
-                f"&fromDate={travel_date}"
-                f"&type=international"
-            )
+            page = "oneway_list_inter.htm"
+
+        params = (
+            f"?searchDepartureAirport={quote(depart_name)}"
+            f"&searchArrivalAirport={quote(arrive_name)}"
+            f"&searchDepartureTime={travel_date}"
+            f"&searchArrivalTime={arr_date}"
+            f"&nextNDays=0"
+            f"&startSearch=true"
+            f"&fromCode={route.depart_code}"
+            f"&toCode={route.arrive_code}"
+            f"&from=flight_dom_search"
+            f"&lowestPrice=null"
+        )
+        return f"https://flight.qunar.com/site/{page}" + params
 
     def extract_flights_js(self) -> str:
-        """返回 Qunar 搜索结果提取 JS。"""
+        """返回 Qunar 搜索结果提取 JS。
+
+        实测 DOM (2026-06): 航班卡片 = DIV.b-airfly
+        innerText 用换行分隔: "春秋航空\n9C8955空客321(中)\n21:40\n\n虹桥机场T1\n\n2h35m\n+1天\n00:15\n\n宝安机场T3\n\n¥\n852"
+        """
         return r"""
 (function() {
-  const cards = Array.from(
-    document.querySelectorAll(
-      ".air, .flight-item, .list-item, [class*=flightCard], [class*=flight-item], " +
-      "[class*=air-list] > div, [class*=flightlist] > div"
-    )
-  ).filter(el => {
-    const t = el.innerText || "";
-    return t.match(/¥\d{3,}/) && t.length > 40;
-  });
-
-  if (cards.length === 0) {
-    const allDivs = Array.from(document.querySelectorAll("div"))
-      .filter(d => {
-        const t = (d.innerText || "").replace(/\s+/g, " ");
-        return t.match(/¥\d{3,}/) && t.length > 50 && t.length < 500
-          && t.match(/\d{2}:\d{2}/);
-      });
-    return JSON.stringify(extractFromCards(allDivs));
+  var cards = document.querySelectorAll(".b-airfly");
+  if (cards.length < 5) {
+    cards = document.querySelectorAll("[class*=airfly]");
   }
 
-  return JSON.stringify(extractFromCards(cards));
-})();
+  var results = [];
+  var seenKeys = {};
 
-function extractFromCards(cards) {
-  return cards.slice(0, 30).map(el => {
-    const t = (el.innerText || "").replace(/\s+/g, " ");
+  Array.from(cards).slice(0, 80).forEach(function(card) {
+    // innerText preserves newline structure but excludes hidden elements
+    var rawText = (card.innerText || "").replace(/\s+/g, " ");
+    if (rawText.length < 30) return;
 
-    const flightNoMatch = t.match(/([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/);
-    const flightNo = flightNoMatch ? flightNoMatch[0] : "";
+    // ---- price: ¥ may be on a different line than digits ----
+    var priceMatches = (rawText.match(/[¥￥]\s*(\d{3,}(?:,\d{3})*)/g) || [])
+      .map(function(s) { return parseInt(s.replace(/[^\d]/g, ""), 10); })
+      .filter(function(n) { return n > 10; });
+    // Take max price (first match may be promo/trial price)
+    var price = priceMatches.length > 0 ? Math.max.apply(null, priceMatches) : 0;
+    if (!price || price < 100) return;  // skip promo/trial prices (体验价)
 
-    let airline = "";
-    if (flightNo) {
-      const idx = t.indexOf(flightNo);
-      const before = t.substring(Math.max(0, idx - 20), idx).trim();
-      const airlineMatch = before.match(
-        /([一-鿿]{2,8}(?:航空|航)|(?:Air|China|Eastern|Southern|Spring)[A-Za-z ]{2,20})/
-      );
-      airline = airlineMatch ? airlineMatch[1] : before.split(" ").pop() || "";
-    }
-
-    const times = t.match(/(\d{2}:\d{2})/g) || [];
-    const departTime = times[0] || "";
-    const arriveTime = times.length >= 2 ? times[times.length - 1] : "";
-
-    const priceMatches = (t.match(/¥\s*(\d{3,}(?:,\d{3})*)/g) || [])
-      .map(s => parseInt(s.replace(/[^\d]/g, ""), 10))
-      .filter(n => n > 10);
-    const price = priceMatches[0] || 0;
-    const taxMatch = t.match(/(?:机建|燃油|税费?)\s*[¥￥]\s*(\d+)/);
-    const tax = taxMatch ? parseInt(taxMatch[1], 10) : null;
-    const totalPrice = tax ? price + tax : price;
-
-    const stopsMatch = t.match(/(经停|中转)(\d+)?/);
-    const stops = stopsMatch ? (parseInt(stopsMatch[2] || "1", 10)) : 0;
-    const stopCities = [];
-    const stopCityMatch = t.match(/(?:经停|中转)([一-鿿]{2,4})/);
-    if (stopCityMatch) stopCities.push(stopCityMatch[1]);
-
-    const baggageMatch = t.match(
-      /(?:免费|含)?(?:托运行李|行李)[：:]?\s*(\d+kg(?:\s*×\s*\d+)?)|(无免费(?:托运行李|行李额))|(\d+kg)/
+    // ---- airline + flight_no ----
+    // After join: "春秋航空 9C8955空客321(中) 21:40 ..."
+    var airline = "";
+    var flightNo = "";
+    var airFnMatch = rawText.match(
+      /([一-鿿]{2,8}(?:航空|航)(?:[｜|][一-鿿]{2,8}(?:航空|航))?)\s*([A-Za-z0-9]{4,6})/
     );
-    let freeBaggage = false;
-    let baggageWeight = "";
-    let baggageDetail = "";
-
-    if (baggageMatch) {
-      if (baggageMatch[2]) {
-        freeBaggage = false;
-        baggageDetail = baggageMatch[2];
-      } else {
-        freeBaggage = true;
-        baggageWeight = baggageMatch[1] || baggageMatch[3] || "";
-        baggageDetail = baggageMatch[0];
+    if (airFnMatch) {
+      airline = airFnMatch[1];
+      flightNo = airFnMatch[2];
+    }
+    // Fallback: generic flight number regex
+    if (!flightNo) {
+      var fnRegex = /([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/g;
+      var fnm, fns = [];
+      while ((fnm = fnRegex.exec(rawText)) !== null) {
+        var c = fnm[0];
+        if (/^\d{2}:\d{2}$/.test(c)) continue;
+        fns.push(c);
+      }
+      flightNo = fns[0] || "";
+      if (!airline && flightNo) {
+        var idx = rawText.indexOf(flightNo);
+        if (idx > 0) {
+          var before = rawText.substring(Math.max(0, idx - 25), idx);
+          var m = before.match(/([一-鿿]{2,8}(?:航空|航)(?:[｜|][一-鿿]{2,8}(?:航空|航))?)/);
+          if (m) airline = m[1];
+        }
       }
     }
 
-    if (!baggageDetail) {
-      const bgTag = t.match(/行李额[：:]?\s*([^¥\s]{2,15})/);
-      if (bgTag) {
-        baggageDetail = bgTag[1];
-        freeBaggage = !/无/.test(baggageDetail);
-        const kgMatch = baggageDetail.match(/(\d+kg(?:\s*×\s*\d+)?)/);
-        if (kgMatch) baggageWeight = kgMatch[1];
+    // Dedup
+    var dedupKey = flightNo || (price + "_" + rawText.substring(0, 40));
+    if (seenKeys[dedupKey]) return;
+    seenKeys[dedupKey] = true;
+
+    // ---- times ----
+    var timeRegex = /(\d{2}:\d{2})/g;
+    var allTimes = [];
+    var tm;
+    while ((tm = timeRegex.exec(rawText)) !== null) {
+      allTimes.push(tm[1]);
+    }
+    var departTime = allTimes[0] || "";
+    var arriveTime = allTimes.length >= 2 ? allTimes[allTimes.length - 1] : "";
+
+    // ---- duration: "2h35m" format ----
+    var duration = "";
+    var durationMinutes = 0;
+    var durMatch = rawText.match(/(\d+)h(\d+)m?/);
+    if (durMatch) {
+      var dh = parseInt(durMatch[1], 10) || 0;
+      var dm = parseInt(durMatch[2], 10) || 0;
+      durationMinutes = dh * 60 + dm;
+      duration = dh + "h" + (dm > 0 ? dm + "m" : "");
+    }
+
+    // ---- day offset: +N天 ----
+    var dayOffset = 0;
+    var ndMatches = rawText.match(/\+(\d+)天/g);
+    if (ndMatches) {
+      for (var nd = 0; nd < ndMatches.length; nd++) {
+        var d = parseInt(ndMatches[nd].match(/\d+/)[0], 10);
+        if (d > dayOffset) dayOffset = d;
       }
     }
 
-    const cabinMatch = t.match(/(经济舱|商务舱|头等舱|公务舱|超经)/);
-    const cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
+    // ---- aircraft ----
+    var acMatch = rawText.match(/(?:空客|波音)?\d{3,4}(?:-[^\s]{0,10})?/);
+    if (!acMatch) acMatch = rawText.match(/(空客\d{3}[^\s]{0,8})/);
+    var aircraft = acMatch ? acMatch[0] : "";
 
-    const link = el.querySelector("a[href]");
-    const bookingUrl = link ? link.href : (el.closest("a") ? el.closest("a").href : "");
+    // ---- stops ----
+    var stops = 0;
+    if (rawText.indexOf("中转") >= 0 || rawText.indexOf("经停") >= 0) {
+      stops = 1;
+      var stopsMatch = rawText.match(/(\d)程/);
+      if (stopsMatch) stops = parseInt(stopsMatch[1], 10) - 1;
+    }
 
-    return {
-      airline: airline.trim(),
+    // ---- baggage ----
+    var freeBaggage = false;
+    var baggageWeight = "";
+    var baggageDetail = "";
+    if (/免费托运行李/.test(rawText) || /含\d+kg/.test(rawText)) {
+      freeBaggage = true;
+      var kgMatch = rawText.match(/(\d+)kg/);
+      if (kgMatch) baggageWeight = kgMatch[1] + "kg";
+      baggageDetail = "含托运行李";
+    } else if (/无免费行李|无免费托运|不含托运/.test(rawText)) {
+      freeBaggage = false;
+      baggageDetail = "无免费行李";
+    } else {
+      // Infer from airline code
+      var budgetCodes = ['9C','PN','GS','8L','G5','KN','EU','AQ','DR','NS'];
+      if (flightNo) {
+        var code = flightNo.substring(0,2).toUpperCase();
+        if (budgetCodes.indexOf(code) >= 0) {
+          freeBaggage = false;
+          baggageDetail = code + " inferred: budget";
+        } else if (/^[A-Z]{2}$/.test(code)) {
+          freeBaggage = true;
+          baggageDetail = code + " inferred: full-service";
+        }
+      }
+    }
+
+    // ---- cabin ----
+    var cabinMatch = rawText.match(/(经济舱|商务舱|头等舱|公务舱)/);
+    var cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
+
+    // ---- booking link ----
+    var bookingUrl = "";
+    var links = card.querySelectorAll("a");
+    for (var k = 0; k < links.length; k++) {
+      var href = links[k].href || "";
+      if (href.indexOf("qunar.com") >= 0 && href.length > 60) {
+        bookingUrl = href;
+        break;
+      }
+    }
+
+    results.push({
+      airline: airline,
       flight_no: flightNo,
       depart_time: departTime,
       arrive_time: arriveTime,
       price: price,
-      tax: tax,
-      total_price: totalPrice,
+      total_price: price,
       stops: stops,
-      stop_cities: stopCities,
+      duration: duration,
+      duration_minutes: durationMinutes,
+      day_offset: dayOffset,
+      aircraft: aircraft,
       free_baggage: freeBaggage,
       baggage_weight: baggageWeight,
       baggage_detail: baggageDetail,
       cabin_class: cabinClass,
       booking_url: bookingUrl,
-    };
+    });
   });
-}
+
+  return JSON.stringify(results);
+})();
 """

@@ -11,7 +11,7 @@ Each platform has its own markdown file documenting field-tested findings. These
 | Fliggy (飞猪) | `fliggy/flights.md` | `core/collectors/fliggy.py` | Verified: domestic + international |
 | Qunar (去哪儿) | `qunar/flights.md` | `core/collectors/qunar.py` | Not yet verified against live page |
 | Ctrip (携程) | `ctrip/flights.md` | `core/collectors/ctrip.py` | Not yet verified against live page |
-| Ly.com (同程) | — | `core/collectors/tongcheng.py` | Skeleton only |
+| Ly.com (同程) | `tongcheng/flights.md` | `core/collectors/tongcheng.py` | Nuxt SSR extraction verified; client API blocked by anti-bot |
 
 ## What each doc should record
 

@@ -34,6 +34,7 @@ def init_db():
             platform TEXT NOT NULL,
             airline TEXT,
             flight_no TEXT NOT NULL,
+            flight_key TEXT NOT NULL DEFAULT '',
             depart_city TEXT NOT NULL,
             arrive_city TEXT NOT NULL,
             depart_time TEXT NOT NULL,
@@ -56,31 +57,74 @@ def init_db():
             ON flight_prices(route_key, fetched_at);
         CREATE INDEX IF NOT EXISTS idx_platform
             ON flight_prices(platform);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_dedup
-            ON flight_prices(platform, flight_no, depart_time, fetched_at);
+
+        -- Migration: add flight_key column if missing (pre-existing DB)
+        -- SQLite can't ADD COLUMN IF NOT EXISTS, so catch the error
+    """)
+
+    # Add flight_key column if it doesn't exist (safe migration)
+    try:
+        conn.execute("ALTER TABLE flight_prices ADD COLUMN flight_key TEXT NOT NULL DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass  # column already exists
+
+    # Backfill flight_key BEFORE creating unique index (avoid '' collisions)
+    conn.execute("""
+        UPDATE flight_prices SET flight_key =
+            CASE WHEN flight_no != '' THEN flight_no ELSE airline END
+        WHERE flight_key = ''
+    """)
+
+    # Remove any residual duplicates (keep latest fetched_at)
+    conn.execute("""
+        DELETE FROM flight_prices WHERE id NOT IN (
+            SELECT MAX(id) FROM flight_prices
+            WHERE length(depart_time)>=16
+            GROUP BY route_key, depart_time, flight_key, platform
+        )
+    """)
+
+    # Drop old dedup index if it exists
+    try:
+        conn.execute("DROP INDEX IF EXISTS idx_flight_dedup")
+    except sqlite3.OperationalError:
+        pass
+
+    # Create new dedup index (now safe — no more duplicates)
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_unique
+            ON flight_prices(route_key, depart_time, flight_key, platform)
     """)
     conn.commit()
     conn.close()
 
 
 def insert_flights(flights: list[dict]) -> int:
-    """批量插入航班数据（已存在则忽略）。返回实际插入数。"""
+    """批量插入航班数据。相同唯一键则更新价格和时间。返回实际变更数。"""
     if not flights:
         return 0
     conn = get_connection()
     count = 0
     for f in flights:
+        # Composite unique key: route + departure time + flight_no(or airline) + platform
+        flight_key = (f.get("flight_no") or "").strip()
+        if not flight_key:
+            flight_key = (f.get("airline") or "").strip()
+        if not flight_key:
+            continue  # can't dedup without a key
+
         try:
             conn.execute("""
-                INSERT OR IGNORE INTO flight_prices
-                    (platform, airline, flight_no, depart_city, arrive_city,
+                INSERT OR REPLACE INTO flight_prices
+                    (platform, airline, flight_no, flight_key,
+                     depart_city, arrive_city,
                      depart_time, arrive_time, price, tax, total_price,
                      stops, stop_cities, free_baggage, baggage_weight,
                      baggage_detail, cabin_class, booking_url,
                      fetched_at, route_key)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                f["platform"], f.get("airline"), f["flight_no"],
+                f["platform"], f.get("airline"), f["flight_no"], flight_key,
                 f["depart_city"], f["arrive_city"],
                 f["depart_time"], f["arrive_time"],
                 f["price"], f.get("tax"), f["total_price"],

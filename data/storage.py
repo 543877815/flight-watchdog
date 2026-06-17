@@ -60,6 +60,16 @@ def init_db():
 
         -- Migration: add flight_key column if missing (pre-existing DB)
         -- SQLite can't ADD COLUMN IF NOT EXISTS, so catch the error
+
+        CREATE TABLE IF NOT EXISTS price_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            route_key TEXT NOT NULL,
+            target_price REAL NOT NULL,
+            drop_threshold_pct REAL DEFAULT 10.0,
+            active INTEGER DEFAULT 1,
+            created_at TEXT NOT NULL,
+            last_triggered_at TEXT
+        );
     """)
 
     # Add flight_key column if it doesn't exist (safe migration)
@@ -278,3 +288,50 @@ def get_stats(route_key: str, days: int = 7) -> dict:
         "with_baggage": sum(1 for r in rows if r["free_baggage"]),
         "without_baggage": sum(1 for r in rows if not r["free_baggage"]),
     }
+
+
+def get_alerts() -> list[dict]:
+    """Get all price alerts."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM price_alerts ORDER BY created_at DESC"
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def add_alert(route_key: str, target_price: float, drop_threshold_pct: float = 10.0) -> int:
+    """Add a price alert. Returns the new alert id."""
+    conn = get_connection()
+    cursor = conn.execute(
+        "INSERT INTO price_alerts (route_key, target_price, drop_threshold_pct, active, created_at) VALUES (?, ?, ?, 1, ?)",
+        (route_key, target_price, drop_threshold_pct, datetime.now().isoformat())
+    )
+    conn.commit()
+    aid = cursor.lastrowid
+    conn.close()
+    return aid
+
+
+def delete_alert(alert_id: int) -> bool:
+    """Delete a price alert by id."""
+    conn = get_connection()
+    conn.execute("DELETE FROM price_alerts WHERE id=?", (alert_id,))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def check_alerts(route_key: str, current_min_price: float) -> list[dict]:
+    """Check which alerts are triggered. Returns list of triggered alerts."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM price_alerts WHERE route_key=? AND active=1 AND ? <= target_price",
+        (route_key, current_min_price)
+    ).fetchall()
+    now = datetime.now().isoformat()
+    for r in rows:
+        conn.execute("UPDATE price_alerts SET last_triggered_at=? WHERE id=?", (now, r["id"]))
+    conn.commit()
+    conn.close()
+    return rows

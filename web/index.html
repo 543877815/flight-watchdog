@@ -26,13 +26,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',s
 .panel input,.panel select{padding:8px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px}
 .panel .platform-cbs{display:flex;gap:12px;flex-wrap:wrap}
 .panel .platform-cbs label{display:flex;align-items:center;gap:4px;font-size:13px;color:#444;cursor:pointer}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:16px}
 .stat-card{background:#fff;border-radius:10px;padding:18px 20px;box-shadow:0 1px 3px rgba(0,0,0,.06);position:relative;overflow:hidden}
 .stat-card::after{content:'';position:absolute;top:0;left:0;width:4px;height:100%}
 .stat-card:nth-child(1)::after{background:#1a56db}
 .stat-card:nth-child(2)::after{background:#059669}
 .stat-card:nth-child(3)::after{background:#d97706}
 .stat-card:nth-child(4)::after{background:#7c3aed}
+.stat-card:nth-child(5)::after{background:#d97706}
 .stat-card .label{font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
 .stat-card .value{font-size:26px;font-weight:700}
 .stat-card .sub{font-size:11px;color:#999;margin-top:4px}
@@ -65,6 +66,69 @@ a.book-link:hover{text-decoration:underline}
 .status-msg.err{background:#fce8e6;color:#c5221f}
 .empty{text-align:center;padding:40px;color:#999}
 @media(max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}.charts{grid-template-columns:1fr}}
+/* Tablets (≤768px) */
+@media(max-width:768px){
+  .header h1{font-size:16px}
+  .header .controls{gap:6px}
+  .header select,.header button,.header input{font-size:11px;padding:6px 10px}
+  .header select{min-width:140px}
+  .container{padding:12px}
+  .stat-card{padding:12px 14px}
+  .stat-card .value{font-size:20px}
+  .chart{height:250px}
+  .filters{flex-wrap:wrap;gap:6px}
+  .filters select,.filters label{font-size:11px;padding:4px 8px}
+  table{font-size:11px;min-width:700px}
+  td,th{padding:6px 8px}
+}
+/* Phones (≤480px) */
+@media(max-width:480px){
+  .header{padding:10px 12px;flex-direction:column;align-items:flex-start}
+  .header h1{font-size:14px}
+  .header .controls{width:100%}
+  .header select{flex:1;min-width:0}
+  .header button{font-size:11px;padding:6px 8px}
+  .stats{grid-template-columns:repeat(2,1fr);gap:8px}
+  .stat-card{padding:10px 12px}
+  .stat-card .value{font-size:18px}
+  .stat-card .label{font-size:10px}
+  .charts{grid-template-columns:1fr;gap:10px}
+  .chart{height:220px}
+  .container{padding:8px}
+  .panel{padding:12px}
+  .panel .row{flex-direction:column;gap:8px}
+  .panel input,.panel select{width:100%}
+  .table-box{padding:10px}
+  .filters{gap:4px}
+  .filters select,.filters label{font-size:10px}
+  table{font-size:10px;min-width:550px}
+  td,th{padding:4px 6px}
+  .badge{font-size:9px;padding:1px 4px}
+}
+.modal-overlay{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center}
+.modal{background:#fff;border-radius:12px;padding:24px;max-width:700px;width:90%;max-height:80vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,.2)}
+.modal h2{font-size:18px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+.modal .close-btn{background:none;border:none;font-size:24px;cursor:pointer;color:#999;line-height:1}
+.modal .close-btn:hover{color:#333}
+.modal .flight-info{display:flex;gap:20px;margin-bottom:16px;flex-wrap:wrap}
+.modal .flight-info .fi-item{text-align:center}
+.modal .flight-info .fi-label{font-size:11px;color:#888}
+.modal .flight-info .fi-value{font-size:16px;font-weight:600}
+.modal .trend-badge{display:inline-block;padding:4px 10px;border-radius:4px;font-size:12px;font-weight:600}
+.trend-up{background:#fce8e6;color:#c5221f}
+.trend-down{background:#e6f4ea;color:#137333}
+.trend-stable{background:#e8f0fe;color:#1a56db}
+.history-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}
+.history-table th{background:#f8f9fb;padding:6px 10px;border-bottom:2px solid #e0e0e0;text-align:left}
+.history-table td{padding:6px 10px;border-bottom:1px solid #f0f0f0}
+.tab-btn{transition:all .2s}
+.tab-btn:hover{color:#1a56db!important}
+.booking-actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
+.booking-actions button{padding:10px 20px;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600}
+.btn-primary{background:#1a56db;color:#fff}
+.btn-primary:hover{background:#1e40af}
+.btn-secondary{background:#f0f2f5;color:#333;border:1px solid #ddd}
+.btn-secondary:hover{background:#e0e0e0}
 </style>
 </head>
 <body>
@@ -76,6 +140,8 @@ a.book-link:hover{text-decoration:underline}
     <select id="dateSelect" onchange="loadAll()"><option value="">Latest</option></select>
     <button onclick="loadAll()">&#8635; Refresh</button>
     <button class="primary" onclick="toggleScrape()">&#9889; Scrape Now</button>
+    <button onclick="document.getElementById('alertsPanel').classList.toggle('show')">🔔 Alerts</button>
+    <button onclick="document.getElementById('schedulePanel').classList.toggle('show')">Schedule</button>
   </div>
 </div>
 
@@ -92,6 +158,40 @@ a.book-link:hover{text-decoration:underline}
   <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
     <button class="primary" onclick="doScrape()">Start Scraping</button>
     <span id="scrapeStatus"></span>
+  </div>
+</div>
+
+<!-- Alerts Panel -->
+<div class="panel" id="alertsPanel">
+  <h3>Price Alerts</h3>
+  <div class="row">
+    <div><label>Route</label><select id="aRoute" style="width:150px"></select></div>
+    <div><label>Target Price (CNY)</label><input id="aPrice" type="number" placeholder="e.g. 500" style="width:120px"></div>
+    <div><label>Drop Threshold %</label><input id="aPct" type="number" value="10" style="width:80px"></div>
+  </div>
+  <button class="primary" onclick="addAlert()" style="margin-top:8px">Add Alert</button>
+  <div id="alertsList" style="margin-top:12px"></div>
+</div>
+
+<!-- Schedule Panel -->
+<div class="panel" id="schedulePanel">
+  <h3>Scrape Schedule</h3>
+  <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center">
+    <div>
+      <span style="font-size:13px;color:#888">Next run:</span>
+      <span id="nextRun" style="font-weight:600;font-size:14px">Loading...</span>
+    </div>
+    <div>
+      <span style="font-size:13px;color:#888">Last run:</span>
+      <span id="lastRun" style="font-size:13px">-</span>
+    </div>
+    <button class="primary" onclick="triggerRun()">Run Now</button>
+  </div>
+  <div style="margin-top:10px">
+    <label style="font-size:12px;color:#888">Times (comma separated HH:MM):</label>
+    <input id="schedTimes" value="08:07,13:07,20:07" style="width:200px;padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px">
+    <button onclick="updateSchedule()" style="padding:4px 12px;border:1px solid #ddd;border-radius:4px;font-size:12px;cursor:pointer">Save</button>
+    <span id="schedStatus" style="font-size:11px;color:#888;margin-left:8px"></span>
   </div>
 </div>
 
@@ -137,8 +237,27 @@ a.book-link:hover{text-decoration:underline}
         <option value="airline">Airline (A-Z)</option>
       </select>
       <span id="flightCount" style="font-size:12px;color:#888;margin-left:auto"></span>
+      <button onclick="exportCSV()" style="padding:6px 12px;border:1px solid #ddd;border-radius:4px;font-size:12px;cursor:pointer;background:#f8f9fb">Export CSV</button>
     </div>
     <div id="flightTable" style="overflow-x:auto"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="historyModal" style="display:none" onclick="if(event.target===this)closeHistory()">
+  <div class="modal">
+    <h2>Flight Detail <button class="close-btn" onclick="closeHistory()">×</button></h2>
+    <div style="display:flex;gap:0;margin-bottom:16px;border-bottom:2px solid #e0e0e0">
+      <button onclick="switchTab('overview',this)" class="tab-btn active" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:600;color:#1a56db;border-bottom:2px solid #1a56db">Overview</button>
+      <button onclick="switchTab('history',this)" class="tab-btn" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;color:#888">Price History</button>
+      <button onclick="switchTab('booking',this)" class="tab-btn" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;color:#888">Booking</button>
+    </div>
+    <div id="tabOverview" class="tab-content"></div>
+    <div id="tabHistory" class="tab-content" style="display:none">
+      <div class="chart" id="histChart" style="height:250px"></div>
+      <div class="trend-badge" id="histTrend" style="margin:12px 0"></div>
+      <div id="histTable"></div>
+    </div>
+    <div id="tabBooking" class="tab-content" style="display:none"></div>
   </div>
 </div>
 
@@ -161,6 +280,7 @@ async function init() {
     const sel = document.getElementById('routeSelect');
     sel.innerHTML = routes.map(r=>`<option value="${r.key}">${r.depart} -> ${r.arrive} (${r.key})</option>`).join('');
     if(routes.length){sel.value=routes[0].key;currentRoute=routes[0].key;loadAll();}
+    loadAlerts();
   } catch(e) { showEmpty('Cannot reach API. Start server: npm start in server/'); }
 
   try {
@@ -170,6 +290,7 @@ async function init() {
     const pfSel = document.getElementById('fPlatform');
     platforms.forEach(p=>{const o=document.createElement('option');o.value=p;o.textContent=p;pfSel.appendChild(o)});
   } catch(e){}
+  loadSchedule();
 }
 
 async function loadDates() {
@@ -189,6 +310,7 @@ async function loadAll() {
   await loadDates();
   await Promise.all([loadStats(), loadTrend(), loadCompare(), loadFlights()]);
   await loadTimeChart();
+  await loadAlertStatus();
 }
 
 function getDateParam() {
@@ -201,12 +323,19 @@ async function loadStats(){
     const s=await fetch(API+`/api/stats/${currentRoute}?days=30${getDateParam()}`).then(r=>r.json());
     const selDate=document.getElementById('dateSelect').value;
     const batchLabel=selDate||'latest batch';
+    // Format latest_update timestamp
+    let updateStr = '';
+    if (s.latest_update) {
+      const d = new Date(s.latest_update);
+      updateStr = d.toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+    }
     const cards=document.getElementById('statsRow');
     cards.innerHTML=`
-      <div class="stat-card"><div class="label">Total Flights</div><div class="value">${s.count||0}</div><div class="sub">${batchLabel}</div></div>
+      <div class="stat-card"><div class="label">Total Flights</div><div class="value">${s.count||0}</div><div class="sub">${batchLabel}${updateStr?' | Updated '+updateStr:''}</div></div>
       <div class="stat-card"><div class="label">Min Price</div><div class="value">${s.min_price?'CNY '+Number(s.min_price).toLocaleString():'-'}</div><div class="sub">best deal</div></div>
       <div class="stat-card"><div class="label">Avg Price</div><div class="value">${s.avg_price?'CNY '+Math.round(s.avg_price).toLocaleString():'-'}</div><div class="sub">${s.count||0} flights</div></div>
-      <div class="stat-card"><div class="label">Baggage Rate</div><div class="value">${s.count?Math.round((s.with_baggage||0)/s.count*100):0}%</div><div class="sub">${s.with_baggage||0} with / ${s.without_baggage||0} without</div></div>`;
+      <div class="stat-card"><div class="label">Baggage Rate</div><div class="value">${s.count?Math.round((s.with_baggage||0)/s.count*100):0}%</div><div class="sub">${s.with_baggage||0} with / ${s.without_baggage||0} without</div></div>
+      <div class="stat-card"><div class="label">Price Alerts</div><div class="value" id="alertStatus">-</div><div class="sub" id="alertSub"></div></div>`;
   }catch(e){}
 }
 
@@ -375,11 +504,32 @@ async function loadFlights(){
         bgB='<span class="badge bg-no">No bag</span>';
       }
       const book=f.booking_url?`<a class="book-link" href="${f.booking_url}" target="_blank">Book &#8599;</a>`:'-';
-      html+=`<tr><td>${i+1}</td><td>${f.platform||''}</td><td>${(f.airline||'').substring(0,14)}</td><td><b>${f.flight_no||''}</b></td><td>${f.depart_time||''}</td><td>${f.arrive_time||''}</td><td>${stopsB}</td><td class="price">${Number(f.total_price||0).toLocaleString()}</td><td>${bgB}</td><td>${book}</td></tr>`;
+      const flightData = JSON.stringify({
+        flight_no: f.flight_no||'', platform: f.platform||'', airline: f.airline||'',
+        depart_time: f.depart_time||'', arrive_time: f.arrive_time||'',
+        total_price: f.total_price||0, stops: f.stops||0, cabin_class: f.cabin_class||'',
+        baggage_detail: f.baggage_detail||'', booking_url: f.booking_url||'',
+        aircraft: f.aircraft||'', duration: f.duration||'', punctuality: f.punctuality||''
+      }).replace(/"/g, '&quot;');
+      const clickAttrs = f.flight_no
+        ? ` data-flight='${flightData}' onclick="showHistoryFromData(this)" style="cursor:pointer"`
+        : '';
+      html+=`<tr${clickAttrs}><td>${i+1}</td><td>${f.platform||''}</td><td>${(f.airline||'').substring(0,14)}</td><td><b>${f.flight_no||''}</b></td><td>${f.depart_time||''}</td><td>${f.arrive_time||''}</td><td>${stopsB}</td><td class="price">${Number(f.total_price||0).toLocaleString()}</td><td>${bgB}</td><td>${book}</td></tr>`;
     });
     html+=`</tbody></table><p style="margin-top:8px;color:#888;font-size:11px">Direct: ${direct.length} | Connecting w/ bag: ${connBag.length} | Connecting no bag: ${connNoBag.length} | Total: ${flights.length}</p>`;
     document.getElementById('flightTable').innerHTML=html;
   }catch(e){document.getElementById('flightTable').innerHTML=`<div class="empty">Error: ${e.message}</div>`}
+}
+
+function exportCSV(){
+  const params=new URLSearchParams();
+  const pf=document.getElementById('fPlatform').value;
+  if(pf)params.set('platform',pf);
+  if(document.getElementById('fDirect').checked)params.set('directOnly','true');
+  if(document.getElementById('fBaggage').checked)params.set('baggageOnly','true');
+  const selDate=document.getElementById('dateSelect').value;
+  if(selDate)params.set('date',selDate);
+  window.open(API+`/api/export/${currentRoute}?${params}`,'_blank');
 }
 
 function toggleScrape(){
@@ -414,8 +564,261 @@ async function doScrape(){
 }
 
 function showEmpty(msg){document.getElementById('flightTable').innerHTML=`<div class="empty">${msg}</div>`}
-window.addEventListener('resize',()=>{trendChart&&trendChart.resize();compareChart&&compareChart.resize();timeChart&&timeChart.resize()});
+window.addEventListener('resize',()=>{trendChart&&trendChart.resize();compareChart&&compareChart.resize();timeChart&&timeChart.resize();histChart&&histChart.resize()});
 init();
+
+let histChart;
+
+function switchTab(tabName, btn) {
+  document.querySelectorAll('.tab-content').forEach(el => el.style.display = 'none');
+  document.querySelectorAll('.tab-btn').forEach(el => { el.style.color = '#888'; el.style.borderBottomColor = 'transparent'; });
+  document.getElementById('tab'+tabName.charAt(0).toUpperCase()+tabName.slice(1)).style.display = 'block';
+  btn.style.color = '#1a56db';
+  btn.style.borderBottomColor = '#1a56db';
+}
+
+function showHistoryFromData(el) {
+  const data = JSON.parse(el.getAttribute('data-flight').replace(/&quot;/g, '"'));
+  showHistory(data.flight_no, data.platform, data.airline, data.depart_time,
+              data.arrive_time, data.total_price, data.booking_url,
+              data.aircraft, data.duration, data.stops, data.cabin_class,
+              data.baggage_detail, data.punctuality);
+}
+
+async function showHistory(flightNo, platform, airline, departTime, arriveTime, price, bookingUrl, aircraft, duration, stops, cabinClass, baggageDetail, punctuality) {
+  document.getElementById('historyModal').style.display = 'flex';
+
+  // --- Overview Tab ---
+  const stopsLabel = stops != null ? (stops === 0 ? 'Direct' : stops + ' stop(s)') : '-';
+  const cabinLabel = cabinClass || '-';
+  const aircraftLabel = aircraft || '-';
+  const durationLabel = duration || '-';
+  const baggageLabel = baggageDetail || '-';
+  const punctualityLabel = punctuality || '-';
+
+  document.getElementById('tabOverview').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:13px">
+      <div><span style="color:#888">Airline:</span> <b>${airline}</b></div>
+      <div><span style="color:#888">Flight No:</span> <b>${flightNo}</b></div>
+      <div><span style="color:#888">Depart:</span> <b>${departTime}</b></div>
+      <div><span style="color:#888">Arrive:</span> <b>${arriveTime}</b></div>
+      <div><span style="color:#888">Aircraft:</span> <b>${aircraftLabel}</b></div>
+      <div><span style="color:#888">Duration:</span> <b>${durationLabel}</b></div>
+      <div><span style="color:#888">Stops:</span> <b>${stopsLabel}</b></div>
+      <div><span style="color:#888">Cabin:</span> <b>${cabinLabel}</b></div>
+      <div><span style="color:#888">Baggage:</span> <b>${baggageLabel}</b></div>
+      <div><span style="color:#888">On-time:</span> <b>${punctualityLabel}</b></div>
+    </div>
+    <div style="margin-top:16px;padding:12px;background:#f8f9fb;border-radius:8px;display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <span style="font-size:11px;color:#888">Current Price</span>
+        <div style="font-size:22px;font-weight:700;color:#1a56db">CNY ${Number(price).toLocaleString()}</div>
+      </div>
+      <div style="text-align:right">
+        <span style="font-size:11px;color:#888">Platform</span>
+        <div style="font-size:14px;font-weight:600">${platform}</div>
+      </div>
+    </div>
+  `;
+
+  // --- History Tab ---
+  try {
+    const data = await fetch(API+`/api/flights/${currentRoute}/history?flight_no=${flightNo}&platform=${platform}&days=60`).then(r=>r.json());
+    if (!data.history || data.history.length < 2) {
+      document.getElementById('histTrend').innerHTML = '<span class="trend-badge trend-stable">Insufficient data (need 2+ samples)</span>';
+      document.getElementById('histTable').innerHTML = '';
+      if (histChart) histChart.dispose();
+      histChart = echarts.init(document.getElementById('histChart'));
+      histChart.setOption({title:{text:'Not enough data',left:'center',top:'center',textStyle:{fontSize:13,color:'#999'}}});
+    } else {
+      const s = data.stats;
+      let trendHtml = '';
+      // Smart recommendation
+      const rec = data.recommendation || {};
+      const recColor = rec.color === 'green' ? 'trend-down' : (rec.color === 'red' ? 'trend-up' : 'trend-stable');
+      trendHtml = `<span class="trend-badge ${recColor}">💡 ${rec.label || ''}</span><br>`;
+      // Also add price trend
+      if (s.change_pct < -5) trendHtml += `<span class="trend-badge trend-down">▼ ${Math.abs(s.change_pct)}% — Price dropping!</span>`;
+      else if (s.change_pct > 5) trendHtml += `<span class="trend-badge trend-up">▲ ${s.change_pct}% — Price rising</span>`;
+      else trendHtml += `<span class="trend-badge trend-stable">→ ${s.change_pct!=null?s.change_pct:0}% — Stable</span>`;
+      trendHtml += ` Min: CNY ${Number(s.min).toLocaleString()} | Max: CNY ${Number(s.max).toLocaleString()} | Avg: CNY ${Number(s.avg).toLocaleString()} | ${s.days_tracked} days`;
+      document.getElementById('histTrend').innerHTML = trendHtml;
+
+      if (histChart) histChart.dispose();
+      histChart = echarts.init(document.getElementById('histChart'));
+      const dates = data.history.map(h => h.fetched_at.substring(0,10));
+      const prices = data.history.map(h => h.total_price);
+      histChart.setOption({
+        tooltip:{trigger:'axis'},
+        grid:{left:60,right:20,top:10,bottom:40},
+        xAxis:{type:'category',data:dates,axisLabel:{rotate:30,fontSize:10}},
+        yAxis:{type:'value',axisLabel:{formatter:v=>'CNY '+(v/1000).toFixed(0)+'k'}},
+        series:[{
+          name:'Price',type:'line',data:prices,smooth:true,
+          lineStyle:{color:'#1a56db',width:2},itemStyle:{color:'#1a56db'},
+          markLine:{silent:true,data:[{yAxis:s.min,label:{formatter:'Min: '+s.min},lineStyle:{color:'#059669'}}]}
+        }]
+      });
+
+      let tbl = '<table class="history-table"><tr><th>Date</th><th>Price</th><th>Baggage</th><th>Stops</th></tr>';
+      data.history.slice().reverse().forEach(h => {
+        tbl += `<tr><td>${h.fetched_at.substring(0,16)}</td><td class="price">CNY ${Number(h.total_price).toLocaleString()}</td><td>${h.free_baggage?'Yes':'No'}</td><td>${h.stops===0?'Direct':h.stops+' stop'}</td></tr>`;
+      });
+      tbl += '</table>';
+      document.getElementById('histTable').innerHTML = tbl;
+    }
+  } catch(e) {
+    document.getElementById('histTrend').innerHTML = `<span class="trend-badge trend-stable">Error loading history</span>`;
+  }
+
+  // --- Booking Tab ---
+  const safeUrl = bookingUrl || '';
+  document.getElementById('tabBooking').innerHTML = `
+    <div style="padding:8px 0">
+      <div style="font-size:13px;margin-bottom:12px">
+        <span style="color:#888">Booking URL:</span><br>
+        <a href="${safeUrl}" target="_blank" style="color:#1a56db;word-break:break-all;font-size:12px">${safeUrl || 'Not available'}</a>
+      </div>
+      <div class="booking-actions">
+        <button class="btn-primary" onclick="window.open('${safeUrl}','_blank')">Open Booking Site</button>
+        <button class="btn-secondary" onclick="copyBookingUrl('${safeUrl.replace(/'/g, "\\'")}')">Copy Link</button>
+      </div>
+      <p id="copyMsg" style="font-size:11px;color:#059669;margin-top:8px;display:none">Link copied!</p>
+    </div>
+  `;
+
+  // Reset to Overview tab
+  const overviewBtn = document.querySelector('.tab-btn.active');
+  if (overviewBtn) switchTab('overview', overviewBtn);
+  else {
+    document.querySelectorAll('.tab-content').forEach(el => el.style.display = 'none');
+    document.getElementById('tabOverview').style.display = 'block';
+  }
+}
+
+function copyBookingUrl(url) {
+  navigator.clipboard.writeText(url).then(() => {
+    const msg = document.getElementById('copyMsg');
+    if (msg) { msg.style.display = 'block'; setTimeout(() => { msg.style.display = 'none'; }, 2000); }
+  }).catch(() => { prompt('Copy this URL:', url); });
+}
+
+function closeHistory() {
+  document.getElementById('historyModal').style.display = 'none';
+  if (histChart) { histChart.dispose(); histChart = null; }
+}
+
+async function loadAlerts() {
+  try {
+    const alerts = await fetch(API+'/api/alerts').then(r=>r.json());
+    const routes = await fetch(API+'/api/routes').then(r=>r.json());
+    // Populate route dropdown
+    const aRoute = document.getElementById('aRoute');
+    aRoute.innerHTML = routes.map(r=>`<option value="${r.key}">${r.depart}→${r.arrive}</option>`).join('');
+
+    let html = '';
+    if (alerts.length === 0) {
+      html = '<p style="color:#999;font-size:13px">No alerts yet. Add one above.</p>';
+    } else {
+      html = '<table style="width:100%;font-size:12px"><tr><th>Route</th><th>Target</th><th>Current</th><th>Status</th><th></th></tr>';
+      alerts.forEach(a => {
+        const triggered = a.triggered;
+        const statusBadge = triggered
+          ? '<span class="badge bg-direct">BELOW TARGET!</span>'
+          : '<span class="badge bg-no">Above target</span>';
+        const currentStr = a.current_min ? 'CNY '+Number(a.current_min).toLocaleString() : 'N/A';
+        html += `<tr>
+          <td>${a.route_key}</td>
+          <td class="price">CNY ${Number(a.target_price).toLocaleString()}</td>
+          <td>${currentStr}</td>
+          <td>${statusBadge}</td>
+          <td><button onclick="deleteAlert(${a.id})" style="background:none;border:none;cursor:pointer;color:#c5221f">×</button></td>
+        </tr>`;
+      });
+      html += '</table>';
+    }
+    document.getElementById('alertsList').innerHTML = html;
+  } catch(e) {}
+}
+
+async function addAlert() {
+  const route_key = document.getElementById('aRoute').value;
+  const target_price = parseFloat(document.getElementById('aPrice').value);
+  const drop_pct = parseFloat(document.getElementById('aPct').value) || 10;
+  if (!route_key || !target_price) { alert('Fill route and target price'); return; }
+  await fetch(API+'/api/alerts', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({route_key, target_price, drop_threshold_pct: drop_pct})
+  });
+  document.getElementById('aPrice').value = '';
+  loadAlerts();
+}
+
+async function deleteAlert(id) {
+  await fetch(API+'/api/alerts/'+id, {method:'DELETE'});
+  loadAlerts();
+}
+
+async function loadAlertStatus() {
+  try {
+    const alerts = await fetch(API+'/api/alerts').then(r=>r.json());
+    const triggered = alerts.filter(a=>a.triggered).length;
+    const el = document.getElementById('alertStatus');
+    const sub = document.getElementById('alertSub');
+    if (alerts.length === 0) {
+      el.textContent = '-'; sub.textContent = 'no alerts set';
+    } else if (triggered > 0) {
+      el.textContent = '🔔 '+triggered; el.style.color = '#059669'; sub.textContent = triggered+' below target';
+    } else {
+      el.textContent = alerts.length; el.style.color = '#1a56db'; sub.textContent = 'all above target';
+    }
+  } catch(e) {}
+}
+
+async function loadSchedule() {
+  try {
+    const s = await fetch(API+'/api/schedule').then(r=>r.json());
+    // Next run
+    const jobs = s.jobs || [];
+    if (jobs.length > 0 && jobs[0].next_run) {
+      const next = new Date(jobs[0].next_run);
+      const now = new Date();
+      const diff = Math.max(0, next - now);
+      const h = Math.floor(diff/3600000);
+      const m = Math.floor((diff%3600000)/60000);
+      document.getElementById('nextRun').textContent = next.toLocaleString('zh-CN') + ' (in '+h+'h '+m+'m)';
+    } else {
+      document.getElementById('nextRun').textContent = 'Not scheduled';
+    }
+    // Last run
+    const lr = s.last_run || {};
+    if (lr.time) {
+      const lt = new Date(lr.time);
+      document.getElementById('lastRun').textContent = lt.toLocaleString('zh-CN') + ' | '+lr.flights+' flights | '+lr.status;
+    } else {
+      document.getElementById('lastRun').textContent = 'Never';
+    }
+  } catch(e) { document.getElementById('nextRun').textContent = 'Error'; }
+}
+
+async function triggerRun() {
+  document.getElementById('lastRun').textContent = 'Running...';
+  await fetch(API+'/api/schedule/run', {method:'POST'});
+  setTimeout(loadSchedule, 3000);
+  setTimeout(loadSchedule, 15000);
+}
+
+async function updateSchedule() {
+  const times = document.getElementById('schedTimes').value.split(',').map(t=>t.trim()).filter(Boolean);
+  const r = await fetch(API+'/api/schedule/times', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({times})
+  }).then(r=>r.json());
+  document.getElementById('schedStatus').textContent = r.success ? 'Saved!' : 'Error';
+  loadSchedule();
+}
+
+setInterval(loadSchedule, 30000);
 </script>
 </body>
 </html>

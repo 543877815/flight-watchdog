@@ -353,19 +353,8 @@ class FliggyCollector(BaseCollector):
     var cabinMatch = text.match(/(经济舱|商务舱|头等舱|公务舱)/);
     var cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
 
-    // ---- booking link ----
-    var bookingUrl = "";
-    var links = card.querySelectorAll("a");
-    for (var k = 0; k < links.length; k++) {
-      var href = links[k].href || "";
-      var linkText = (links[k].textContent || links[k].innerText || "").trim();
-      if (linkText === "订票" || linkText === "预订" || linkText === "选择航班" ||
-          href.indexOf("order") >= 0 || href.indexOf("booking") >= 0 ||
-          href.indexOf("ticket") >= 0) {
-        bookingUrl = href;
-        break;
-      }
-    }
+    // ---- booking link: use current page URL as fallback (Fliggy uses Vue onClick) ----
+    var bookingUrl = window.location.href;
 
     results.push({
       airline: airline,

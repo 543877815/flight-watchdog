@@ -364,16 +364,8 @@ class TongchengCollector(BaseCollector):
     var cabinMatch = text.match(/(经济舱|商务舱|头等舱|公务舱)/);
     var cabinClass = cabinMatch ? cabinMatch[1] : "经济舱";
 
-    // ---- booking link ----
-    var bookingUrl = "";
-    var links = card.querySelectorAll("a");
-    for (var k = 0; k < links.length; k++) {
-      var href = links[k].href || "";
-      if (href.indexOf("ly.com") >= 0 && href.length > 50) {
-        bookingUrl = href;
-        break;
-      }
-    }
+    // ---- booking link: use current page URL ----
+    var bookingUrl = window.location.href;
 
     results.push({
       airline: airline,

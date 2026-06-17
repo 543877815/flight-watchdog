@@ -18,14 +18,50 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from data.storage import init_db, query_latest, get_stats, get_connection
 from data.config import ConfigManager
 from data.models import RouteConfig
 
+scheduler = None
+last_run_result = {"time": None, "flights": 0, "status": "never"}
+schedule_times = ["08:07", "13:07", "20:07"]  # default
+
+def init_scheduler():
+    global scheduler
+    if scheduler is not None:
+        return
+    try:
+        from apscheduler.schedulers.background import BackgroundScheduler
+        from apscheduler.triggers.cron import CronTrigger
+        scheduler = BackgroundScheduler()
+        for t in schedule_times:
+            h, m = t.split(":")
+            scheduler.add_job(run_scheduled_scrape, CronTrigger(hour=int(h), minute=int(m)), id=f"scrape_{t}")
+        scheduler.start()
+    except Exception:
+        pass
+
+def run_scheduled_scrape():
+    """Run a full scrape for all configured routes."""
+    global last_run_result
+    try:
+        config = ConfigManager().load()
+        from core.orchestrator import run_pipeline
+        config_dict = {k: getattr(config, k) if hasattr(config, k) else config[k] for k in ['routes', 'platforms', 'date_range', 'browser', 'baggage', 'preferences'] if hasattr(config, k) or k in config}
+        result = run_pipeline(config_dict, push=False)
+        total = sum(len(v) for v in result.values())
+        last_run_result = {"time": datetime.now().isoformat(), "flights": total, "status": "ok"}
+    except Exception as e:
+        last_run_result = {"time": datetime.now().isoformat(), "flights": 0, "status": str(e)[:100]}
+
 app = FastAPI(title="Flight Price Monitor", version="1.0")
+
+@app.on_event("startup")
+def startup_event():
+    init_scheduler()
 
 app.add_middleware(
     CORSMiddleware,
@@ -184,6 +220,132 @@ def api_flights(
     }
 
 
+# ── Export CSV ────────────────────────────────────────
+
+@app.get("/api/export/{route_key}")
+def api_export(route_key: str, date: str = Query(None), platform: str = Query(None),
+               directOnly: bool = Query(False), baggageOnly: bool = Query(False)):
+    """Export flights as CSV file."""
+    import csv, io
+
+    conn = get_connection()
+
+    if date:
+        where = "WHERE route_key = ? AND substr(depart_time,1,10) = ? AND length(depart_time)>=16"
+        params = [route_key, date]
+    else:
+        batch = conn.execute(
+            "SELECT fetched_at FROM flight_prices WHERE route_key=? ORDER BY fetched_at DESC LIMIT 1",
+            (route_key,),
+        ).fetchone()
+        if not batch:
+            conn.close()
+            return Response(content="No data found", media_type="text/plain")
+        where = "WHERE route_key = ? AND fetched_at = ?"
+        params = [route_key, batch["fetched_at"]]
+
+    if platform:
+        where += " AND platform = ?"
+        params.append(platform)
+    if directOnly:
+        where += " AND stops = 0 AND flight_no != ''"
+    if baggageOnly:
+        where += " AND free_baggage = 1"
+
+    flights = conn.execute(
+        f"SELECT * FROM flight_prices {where} ORDER BY total_price ASC",
+        params,
+    ).fetchall()
+    conn.close()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    # UTF-8 BOM for Excel CJK compatibility
+    output.write('﻿')
+    writer.writerow(['Platform', 'Airline', 'Flight No', 'Depart', 'Arrive', 'Stops',
+                      'Price(CNY)', 'Baggage', 'Cabin', 'Booking URL'])
+    for f in flights:
+        baggage_str = "Yes" if f["free_baggage"] else "No"
+        writer.writerow([
+            f["platform"] or "",
+            f["airline"] or "",
+            f["flight_no"] or "",
+            f["depart_time"] or "",
+            f["arrive_time"] or "",
+            f["stops"] if f["stops"] is not None else 0,
+            f["total_price"] if f["total_price"] is not None else 0,
+            baggage_str,
+            f["cabin_class"] or "",
+            f["booking_url"] or "",
+        ])
+
+    filename = f"{route_key}_{date or 'latest'}.csv"
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+# ── Flight Price History ──────────────────────────────
+
+@app.get("/api/flights/{route_key}/history")
+def api_flight_history(route_key: str, flight_no: str = Query(...),
+                       platform: str = Query("fliggy"), days: int = Query(60)):
+    """Return price history for a specific flight over time."""
+    conn = get_connection()
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = conn.execute("""
+        SELECT fetched_at, total_price, free_baggage, stops, depart_time, arrive_time
+        FROM flight_prices
+        WHERE route_key=? AND flight_no=? AND platform=? AND fetched_at>=?
+        ORDER BY fetched_at ASC
+    """, (route_key, flight_no, platform, cutoff)).fetchall()
+    conn.close()
+
+    history = [dict(r) for r in rows]
+    prices = [r["total_price"] for r in rows] if rows else []
+    current = prices[-1] if prices else None
+
+    # Smart recommendation: simple moving average crossover
+    recommendation = {"action": "insufficient_data", "label": "Need more data", "color": "gray"}
+    if len(prices) >= 5:
+        # 5-point SMA (short-term) vs all-data average (long-term)
+        short_sma = sum(prices[-5:]) / 5
+        long_avg = sum(prices) / len(prices)
+        pct_diff = round((short_sma - long_avg) / long_avg * 100, 1)
+
+        hist_min = min(prices)
+        near_min = (current / hist_min - 1) * 100 if current and hist_min else 0
+
+        if pct_diff < -3:
+            recommendation = {"action": "wait", "label": f"↓ Trending down {abs(pct_diff)}% — Wait", "color": "green"}
+        elif pct_diff > 3:
+            recommendation = {"action": "buy", "label": f"↑ Trending up {pct_diff}% — Buy soon", "color": "red"}
+        elif near_min < 5:
+            recommendation = {"action": "good_deal", "label": "Good deal! Near all-time low", "color": "green"}
+        else:
+            recommendation = {"action": "stable", "label": f"→ Stable ({pct_diff}%) — Buy anytime", "color": "blue"}
+
+    return {
+        "flight_no": flight_no,
+        "platform": platform,
+        "route_key": route_key,
+        "history": history,
+        "stats": {
+            "min": min(prices) if prices else None,
+            "max": max(prices) if prices else None,
+            "avg": round(sum(prices)/len(prices)) if prices else None,
+            "current": current,
+            "first": prices[0] if prices else None,
+            "change_pct": round((current - prices[0])/prices[0]*100, 1) if current and prices and prices[0] else None,
+            "days_tracked": len(set(r["fetched_at"][:10] for r in rows)),
+            "samples": len(rows)
+        },
+        "recommendation": recommendation
+    }
+
+
 # ── Trend ─────────────────────────────────────────────
 
 @app.get("/api/flights/{route_key}/trend")
@@ -240,9 +402,18 @@ def api_stats(route_key: str, days: int = Query(30), date: str = Query(None)):
         FROM flight_prices {where} AND airline!=''
         GROUP BY airline ORDER BY count DESC LIMIT 15
     """, params).fetchall()
+
+    latest_update = conn.execute(
+        "SELECT MAX(fetched_at) as ts FROM flight_prices WHERE route_key=?",
+        (route_key,)
+    ).fetchone()
+
     conn.close()
 
-    return {**dict(batch), "airlines": [dict(a) for a in airlines]}
+    result = {**dict(batch), "airlines": [dict(a) for a in airlines]}
+    if latest_update and latest_update["ts"]:
+        result["latest_update"] = latest_update["ts"]
+    return result
 
 
 # ── Dates ─────────────────────────────────────────────
@@ -293,6 +464,47 @@ def api_compare(route_key: str, date: str = Query(None)):
     return {"platforms": pf_list, "best": pf_list[0] if pf_list else None}
 
 
+# ── Alerts ─────────────────────────────────────────────
+
+@app.get("/api/alerts")
+def api_get_alerts():
+    from data.storage import get_alerts
+    alerts = get_alerts()
+    # Enrich with current min price for each route
+    enriched = []
+    for a in alerts:
+        r = dict(a)
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT MIN(total_price) as current_min FROM flight_prices WHERE route_key=? AND length(depart_time)>=16",
+            (r["route_key"],)
+        ).fetchone()
+        conn.close()
+        r["current_min"] = row["current_min"] if row else None
+        r["triggered"] = r["current_min"] is not None and r["current_min"] <= r["target_price"]
+        enriched.append(r)
+    return enriched
+
+
+@app.post("/api/alerts")
+def api_add_alert(data: dict):
+    route_key = data.get("route_key", "").strip()
+    target_price = data.get("target_price", 0)
+    drop_pct = data.get("drop_threshold_pct", 10.0)
+    if not route_key or not target_price:
+        return JSONResponse({"error": "route_key and target_price required"}, 400)
+    from data.storage import add_alert
+    aid = add_alert(route_key, float(target_price), float(drop_pct))
+    return {"success": True, "id": aid}
+
+
+@app.delete("/api/alerts/{alert_id}")
+def api_delete_alert(alert_id: int):
+    from data.storage import delete_alert
+    delete_alert(alert_id)
+    return {"success": True}
+
+
 # ── Scrape ────────────────────────────────────────────
 
 @app.post("/api/scrape")
@@ -307,7 +519,7 @@ def api_scrape(data: dict):
         return JSONResponse({"error": "Missing fields: depart, arrive, depDate"}, 400)
 
     from data.cities import resolve_city, get_city_name, is_domestic_route
-    from core.collectors.fliggy import FliggyCollector
+    from core.collectors import get_collector
     from data.storage import insert_flights
     import subprocess as sp
 
@@ -316,7 +528,9 @@ def api_scrape(data: dict):
     route_type = "international" if not is_domestic_route(dep_code, arr_code) else "domestic"
     route_key = f"{dep_code}-{arr_code}"
 
-    collector = FliggyCollector({})
+    collector = get_collector(platform, {})
+    if collector is None:
+        return JSONResponse({"error": f"Unknown platform: {platform}"}, 400)
     url = collector.build_search_url(RouteConfig(
         depart=get_city_name(dep_code), arrive=get_city_name(arr_code),
         depart_code=dep_code, arrive_code=arr_code,
@@ -511,6 +725,50 @@ def _parse_harness_output(stdout):
         return []
 
 
+# ── Schedule ────────────────────────────────────────────
+
+@app.get("/api/schedule")
+def api_get_schedule():
+    global schedule_times, last_run_result
+    jobs = []
+    if scheduler:
+        for job in scheduler.get_jobs():
+            jobs.append({"id": job.id, "next_run": job.next_run_time.isoformat() if job.next_run_time else None})
+    return {
+        "times": schedule_times,
+        "jobs": jobs,
+        "last_run": last_run_result,
+    }
+
+@app.post("/api/schedule/run")
+def api_trigger_run():
+    """Trigger an immediate scrape run (async)."""
+    import threading
+    def _run():
+        run_scheduled_scrape()
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    return {"success": True, "message": "Scrape started in background"}
+
+@app.post("/api/schedule/times")
+def api_update_times(data: dict):
+    """Update schedule times."""
+    global schedule_times, scheduler
+    new_times = data.get("times", [])
+    if not new_times:
+        return JSONResponse({"error": "times required"}, 400)
+    # Restart scheduler with new times
+    if scheduler:
+        scheduler.remove_all_jobs()
+    else:
+        init_scheduler()
+    schedule_times = new_times
+    for t in schedule_times:
+        h, m = t.split(":")
+        if scheduler:
+            scheduler.add_job(run_scheduled_scrape, CronTrigger(hour=int(h), minute=int(m)), id=f"scrape_{t}")
+    return {"success": True, "times": schedule_times}
+
 # ── Entry point ───────────────────────────────────────
 
 if __name__ == "__main__":
@@ -524,4 +782,5 @@ if __name__ == "__main__":
     print(f"\n  Flight Price Monitor (FastAPI)")
     print(f"  http://localhost:{args.port}")
     print(f"  http://localhost:{args.port}/docs  (OpenAPI)\n")
+    init_scheduler()
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

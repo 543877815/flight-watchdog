@@ -2,6 +2,9 @@
   "permissions": {
     "additionalDirectories": [
       "D:\\jupyter_notebook\\browser-harness"
+    ],
+    "allow": [
+      "PowerShell(cd \"d:\\\\jupyter_notebook\\\\ticket_watchdog\"; $content = Get-Content web/index.html -Raw -Encoding UTF8; $matches = [regex]::Matches\\($content, \"t\\\\\\('\\([^']+\\)'\"\\); $keys = $matches | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique; Write-Output \"Total unique t\\(\\) keys: $\\($keys.Count\\)\"; $keys | ForEach-Object { Write-Output $_ })"
     ]
   }
 }

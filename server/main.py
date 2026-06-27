@@ -36,16 +36,20 @@ def init_scheduler():
     try:
         from apscheduler.schedulers.background import BackgroundScheduler
         from apscheduler.triggers.cron import CronTrigger
+        from apscheduler.triggers.interval import IntervalTrigger
         scheduler = BackgroundScheduler()
+        # Full scrape 3x daily
         for t in schedule_times:
             h, m = t.split(":")
             scheduler.add_job(run_scheduled_scrape, CronTrigger(hour=int(h), minute=int(m)), id=f"scrape_{t}")
+        # Poll subscriptions every 60s — push if any match current time
+        scheduler.add_job(_push_to_subscribers, IntervalTrigger(seconds=60), id="poll_subs")
         scheduler.start()
     except Exception:
         pass
 
 def run_scheduled_scrape():
-    """Run a full scrape for all configured routes."""
+    """Run a full scrape for all configured routes, then push to subscribers."""
     global last_run_result
     try:
         config = ConfigManager().load()
@@ -54,8 +58,106 @@ def run_scheduled_scrape():
         result = run_pipeline(config_dict, push=False)
         total = sum(len(v) for v in result.values())
         last_run_result = {"time": datetime.now().isoformat(), "flights": total, "status": "ok"}
+
+        # Push to subscribers matching current time
+        _push_to_subscribers()
     except Exception as e:
         last_run_result = {"time": datetime.now().isoformat(), "flights": 0, "status": str(e)[:100]}
+
+def _push_to_subscribers():
+    """Send personalized push to subscribers whose schedule matches now."""
+    now = datetime.now()
+    time_str = now.strftime("%H:%M")
+    try:
+        from data.storage import get_active_subscriptions_for_time, get_subscribers, get_connection
+        subs = get_active_subscriptions_for_time(time_str)
+        if not subs:
+            return
+        subscribers = {s["id"]: s for s in get_subscribers()}
+        conn = get_connection()
+        for sub in subs:
+            sid = sub["subscriber_id"]
+            user = subscribers.get(sid)
+            if not user or not user["active"]:
+                continue
+            rk = sub["route_key"]
+            # Get top flights for this route
+            rows = conn.execute("""
+                SELECT platform, airline, flight_no, depart_time, arrive_time,
+                       total_price, stops, free_baggage, baggage_weight, booking_url
+                FROM flight_prices WHERE route_key=? AND length(depart_time)>=16
+                ORDER BY total_price LIMIT 8
+            """, (rk,)).fetchall()
+            if not rows:
+                continue
+            # Check price threshold
+            if sub["price_threshold"] and rows[0]["total_price"] > sub["price_threshold"]:
+                continue
+            # Build push message with Chinese city names
+            from data.cities import get_city_name
+            dep_name = get_city_name(sub.get("depart_code", "")) or rk.split("-")[0]
+            arr_name = get_city_name(sub.get("arrive_code", "")) or rk.split("-")[-1]
+            route_display = f"{dep_name}→{arr_name}"
+            dep_date = rows[0]["depart_time"][:10] if rows[0]["depart_time"] else ""
+
+            # Find key picks
+            cheapest_all = rows[0]
+            direct_rows = [r for r in rows if r["stops"] == 0]
+            bag_rows = [r for r in rows if r["free_baggage"]]
+            best_direct = direct_rows[0] if direct_rows else None
+            best_bag = bag_rows[0] if bag_rows else None
+
+            # Price range
+            prices = [r["total_price"] for r in rows]
+            price_range = f"¥{min(prices):.0f} ~ ¥{max(prices):.0f}"
+
+            # Compare with previous push to show trend
+            trend_text = ""
+            if sub.get("last_pushed_at"):
+                prev_rows = conn.execute("""
+                    SELECT MIN(total_price) as mi FROM flight_prices
+                    WHERE route_key=? AND fetched_at < ?
+                    ORDER BY fetched_at DESC LIMIT 1
+                """, (rk, sub["last_pushed_at"])).fetchone()
+                if prev_rows and prev_rows["mi"] and cheapest_all["total_price"]:
+                    prev_min = prev_rows["mi"]
+                    curr_min = cheapest_all["total_price"]
+                    pct = (curr_min - prev_min) / prev_min * 100
+                    if abs(pct) >= 3:
+                        arrow = "↓" if pct < 0 else "↑"
+                        trend_text = f"\n较上次{arrow}{abs(pct):.0f}%（最低{prev_min:.0f}→{curr_min:.0f}）"
+
+            # Platform name mapping
+            pf_names = {"fliggy": "飞猪", "qunar": "去哪儿", "ctrip": "携程", "tongcheng": "同程"}
+
+            # Build compact summary card (double newlines for Server酱 Markdown)
+            title = f"✈️ {route_display} {dep_date}"
+            content = f"共{len(rows)}班 | {price_range}"
+
+            content += f"\n\n━━━━━━━━━━"
+            if best_direct:
+                pf = pf_names.get(best_direct['platform'], best_direct['platform'])
+                content += f"\n\n🟢 最低直飞 [{pf}]: {best_direct['airline']}{best_direct['flight_no']} ¥{best_direct['total_price']:.0f}"
+            pf = pf_names.get(cheapest_all['platform'], cheapest_all['platform'])
+            content += f"\n\n🔵 最低价格 [{pf}]: {cheapest_all['airline']}{cheapest_all['flight_no']} ¥{cheapest_all['total_price']:.0f}"
+            if best_bag and (cheapest_all.get("free_baggage") != best_bag.get("free_baggage")):
+                pf = pf_names.get(best_bag['platform'], best_bag['platform'])
+                content += f"\n\n🟡 含行李最低 [{pf}]: {best_bag['airline']}{best_bag['flight_no']} ¥{best_bag['total_price']:.0f}"
+            if trend_text:
+                content += f"\n\n{trend_text.strip()}"
+            # Send via subscriber's own key
+            from core.notifiers.channels import send_notification
+            send_notification(title, content,
+                serverchan_key=user.get("serverchan_key", ""),
+                pushplus_token=user.get("pushplus_token", ""),
+                fallback=True)
+            # Update last_pushed_at
+            conn.execute("UPDATE subscriptions SET last_pushed_at=? WHERE id=?",
+                         (now.isoformat(), sub["id"]))
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass  # don't let push failure block the scheduler
 
 app = FastAPI(title="Flight Price Monitor", version="1.0")
 
@@ -502,6 +604,64 @@ def api_add_alert(data: dict):
 def api_delete_alert(alert_id: int):
     from data.storage import delete_alert
     delete_alert(alert_id)
+    return {"success": True}
+
+
+# ── Subscribers ────────────────────────────────────────
+
+@app.get("/api/subscribers")
+def api_get_subscribers():
+    from data.storage import get_subscribers
+    return get_subscribers()
+
+@app.post("/api/subscribers")
+def api_add_subscriber(data: dict):
+    name = data.get("name", "").strip()
+    sc_key = data.get("serverchan_key", "").strip()
+    pp_token = data.get("pushplus_token", "").strip()
+    if not name:
+        return JSONResponse({"error": "name required"}, 400)
+    from data.storage import add_subscriber
+    sid = add_subscriber(name, sc_key, pp_token)
+    return {"success": True, "id": sid}
+
+@app.delete("/api/subscribers/{sub_id}")
+def api_delete_subscriber(sub_id: int):
+    from data.storage import delete_subscriber
+    delete_subscriber(sub_id)
+    return {"success": True}
+
+
+# ── Subscriptions ──────────────────────────────────────
+
+@app.get("/api/subscriptions")
+def api_get_subscriptions(subscriber_id: int = None):
+    from data.storage import get_subscriptions
+    return get_subscriptions(subscriber_id)
+
+@app.get("/api/subscribers/{sub_id}/subscriptions")
+def api_get_subscriber_subscriptions(sub_id: int):
+    from data.storage import get_subscriptions
+    return get_subscriptions(sub_id)
+
+@app.post("/api/subscriptions")
+def api_add_subscription(data: dict):
+    sid = data.get("subscriber_id", 0)
+    rk = data.get("route_key", "").strip()
+    dc = data.get("depart_code", "").strip()
+    ac = data.get("arrive_code", "").strip()
+    times = data.get("schedule_times", "08:07,20:07")
+    threshold = data.get("price_threshold")
+    if not sid or not rk:
+        return JSONResponse({"error": "subscriber_id and route_key required"}, 400)
+    from data.storage import add_subscription
+    sub_id = add_subscription(int(sid), rk, dc, ac, times, float(threshold) if threshold else None)
+    return {"success": True, "id": sub_id}
+
+@app.delete("/api/subscriptions/{sub_id}")
+def api_delete_subscription(sub_id: int):
+    from data.storage import delete_subscription
+    delete_subscription(sub_id)
     return {"success": True}
 
 

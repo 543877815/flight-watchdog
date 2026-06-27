@@ -70,6 +70,28 @@ def init_db():
             created_at TEXT NOT NULL,
             last_triggered_at TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS subscribers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT DEFAULT '',
+            serverchan_key TEXT DEFAULT '',
+            pushplus_token TEXT DEFAULT '',
+            active INTEGER DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
+            route_key TEXT NOT NULL,
+            depart_code TEXT NOT NULL,
+            arrive_code TEXT NOT NULL,
+            schedule_times TEXT NOT NULL DEFAULT '08:07,20:07',
+            price_threshold REAL,
+            active INTEGER DEFAULT 1,
+            last_pushed_at TEXT,
+            created_at TEXT NOT NULL
+        );
     """)
 
     # Add flight_key column if it doesn't exist (safe migration)
@@ -333,5 +355,76 @@ def check_alerts(route_key: str, current_min_price: float) -> list[dict]:
     for r in rows:
         conn.execute("UPDATE price_alerts SET last_triggered_at=? WHERE id=?", (now, r["id"]))
     conn.commit()
+    conn.close()
+    return rows
+
+
+# ── Subscribers ─────────────────────────────────────────
+
+def get_subscribers() -> list[dict]:
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM subscribers ORDER BY created_at DESC").fetchall()
+    conn.close()
+    return rows
+
+def add_subscriber(name: str, serverchan_key: str = "", pushplus_token: str = "") -> int:
+    conn = get_connection()
+    cursor = conn.execute(
+        "INSERT INTO subscribers (name, serverchan_key, pushplus_token, active, created_at) VALUES (?, ?, ?, 1, ?)",
+        (name, serverchan_key, pushplus_token, datetime.now().isoformat())
+    )
+    conn.commit()
+    sid = cursor.lastrowid
+    conn.close()
+    return sid
+
+def delete_subscriber(sub_id: int):
+    conn = get_connection()
+    conn.execute("DELETE FROM subscriptions WHERE subscriber_id=?", (sub_id,))
+    conn.execute("DELETE FROM subscribers WHERE id=?", (sub_id,))
+    conn.commit()
+    conn.close()
+
+
+# ── Subscriptions ──────────────────────────────────────
+
+def get_subscriptions(subscriber_id: int = None) -> list[dict]:
+    conn = get_connection()
+    if subscriber_id:
+        rows = conn.execute(
+            "SELECT * FROM subscriptions WHERE subscriber_id=? ORDER BY created_at DESC",
+            (subscriber_id,)
+        ).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM subscriptions ORDER BY created_at DESC").fetchall()
+    conn.close()
+    return rows
+
+def add_subscription(subscriber_id: int, route_key: str, depart_code: str,
+                     arrive_code: str, schedule_times: str = "08:07,20:07",
+                     price_threshold: float = None) -> int:
+    conn = get_connection()
+    cursor = conn.execute(
+        "INSERT INTO subscriptions (subscriber_id, route_key, depart_code, arrive_code, schedule_times, price_threshold, active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+        (subscriber_id, route_key, depart_code, arrive_code, schedule_times, price_threshold, datetime.now().isoformat())
+    )
+    conn.commit()
+    sid = cursor.lastrowid
+    conn.close()
+    return sid
+
+def delete_subscription(sub_id: int):
+    conn = get_connection()
+    conn.execute("DELETE FROM subscriptions WHERE id=?", (sub_id,))
+    conn.commit()
+    conn.close()
+
+def get_active_subscriptions_for_time(time_str: str) -> list[dict]:
+    """Return active subscriptions whose schedule_times contains the given HH:MM time."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM subscriptions WHERE active=1 AND schedule_times LIKE ?",
+        (f"%{time_str}%",)
+    ).fetchall()
     conn.close()
     return rows

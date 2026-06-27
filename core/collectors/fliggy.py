@@ -140,6 +140,11 @@ class FliggyCollector(BaseCollector):
         var before = text.substring(Math.max(0, idx - 20), idx);
         // Look for "XX航空" or "XX航" pattern before the flight number
         var m = before.match(/([一-鿿]{2,8}(?:航空|航))/);
+        if (!m) {
+          // Domestic cards use abbreviations: "长龙GJ8628", "厦航MF8346"
+          // Match Chinese chars at the end of the text before flight number
+          m = before.match(/([一-鿿]{2,6})\s*$/);
+        }
         if (m && !airlineBlacklist.test(m[1])) {
           airline = m[1];
         }

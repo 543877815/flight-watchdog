@@ -204,7 +204,11 @@ tid = new_tab(search_url)
 try:
     wait_for_load(timeout=30)
     import time
-    time.sleep(10)
+    # Ctrip needs extra time for async rendering
+    if %(is_ctrip)s:
+        time.sleep(18)
+    else:
+        time.sleep(10)
 
     # Phase 1: expand detail panels (Fliggy only)
     if %(is_fliggy)s:

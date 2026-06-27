@@ -77,7 +77,7 @@ class QunarCollector(BaseCollector):
       .filter(function(n) { return n > 10; });
     // Take max price (first match may be promo/trial price)
     var price = priceMatches.length > 0 ? Math.max.apply(null, priceMatches) : 0;
-    if (!price || price < 100) return;  // skip promo/trial prices (体验价)
+    if (!price || price < 200) return;  // skip promo/trial prices below CNY 200
 
     // ---- airline + flight_no ----
     // After join: "春秋航空 9C8955空客321(中) 21:40 ..."
@@ -151,12 +151,22 @@ class QunarCollector(BaseCollector):
     if (!acMatch) acMatch = rawText.match(/(空客\d{3}[^\s]{0,8})/);
     var aircraft = acMatch ? acMatch[0] : "";
 
-    // ---- stops ----
+    // ---- stops (multiple detection strategies) ----
     var stops = 0;
+    // Strategy 1: explicit "中转/经停" text
     if (rawText.indexOf("中转") >= 0 || rawText.indexOf("经停") >= 0) {
       stops = 1;
       var stopsMatch = rawText.match(/(\d)程/);
       if (stopsMatch) stops = parseInt(stopsMatch[1], 10) - 1;
+    }
+    // Strategy 2: multiple flight numbers in text = connecting flight
+    if (stops === 0) {
+      var allFNs = rawText.match(/([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/g) || [];
+      if (allFNs.length >= 2) stops = 1;
+    }
+    // Strategy 3: duration > 6h for domestic short-haul = likely connecting
+    if (stops === 0 && durationMinutes > 360) {
+      stops = 1;
     }
 
     // ---- baggage ----

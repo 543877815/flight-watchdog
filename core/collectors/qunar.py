@@ -72,12 +72,12 @@ class QunarCollector(BaseCollector):
     if (rawText.length < 30) return;
 
     // ---- price: ¥ may be on a different line than digits ----
-    var priceMatches = (rawText.match(/[¥￥]\s*(\d{3,}(?:,\d{3})*)/g) || [])
+    var priceMatches = (rawText.match(/[¥￥]\s*(\d{3,4})\b/g) || [])
       .map(function(s) { return parseInt(s.replace(/[^\d]/g, ""), 10); })
       .filter(function(n) { return n > 10; });
     // Take max price (first match may be promo/trial price)
     var price = priceMatches.length > 0 ? Math.max.apply(null, priceMatches) : 0;
-    if (!price || price < 200) return;  // skip promo/trial prices below CNY 200
+    if (!price || price < 200) return;  // skip implausibly low prices
 
     // ---- airline + flight_no ----
     // After join: "春秋航空 9C8955空客321(中) 21:40 ..."
@@ -164,8 +164,8 @@ class QunarCollector(BaseCollector):
       var allFNs = rawText.match(/([A-Z]{2}\d{3,4}[A-Z]?)|(\d[A-Z]\d{3,4})/g) || [];
       if (allFNs.length >= 2) stops = 1;
     }
-    // Strategy 3: duration > 6h for domestic short-haul = likely connecting
-    if (stops === 0 && durationMinutes > 360) {
+    // Strategy 3: duration > 5h for domestic short-haul = likely connecting
+    if (stops === 0 && durationMinutes > 300) {
       stops = 1;
     }
 

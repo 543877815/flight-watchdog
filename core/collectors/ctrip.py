@@ -94,7 +94,8 @@ class CtripCollector(BaseCollector):
     var priceMatches = (text.match(/[¥￥]\s*(\d{3,}(?:,\d{3})*)/g) || [])
       .map(function(s) { return parseInt(s.replace(/[^\d]/g, ""), 10); })
       .filter(function(n) { return n > 10; });
-    var price = priceMatches[0] || 0;
+    // Take max price (first match may be promo/trial price)
+    var price = priceMatches.length > 0 ? Math.max.apply(null, priceMatches) : 0;
     if (!price || price < 10) return;
 
     // ---- flight number ----

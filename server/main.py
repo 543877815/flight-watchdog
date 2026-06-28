@@ -81,13 +81,41 @@ def _push_to_subscribers():
             if not user or not user["active"]:
                 continue
             rk = sub["route_key"]
-            # Get top flights for this route
-            rows = conn.execute("""
+            # Build filtered query for this subscription
+            where_parts = ["route_key=?", "length(depart_time)>=16"]
+            params = [rk]
+            # Time-of-day filters
+            if sub.get("depart_time_start"):
+                where_parts.append("substr(depart_time,12,5) >= ?")
+                params.append(sub["depart_time_start"])
+            if sub.get("depart_time_end"):
+                where_parts.append("substr(depart_time,12,5) <= ?")
+                params.append(sub["depart_time_end"])
+            if sub.get("arrive_time_start"):
+                where_parts.append("substr(arrive_time,12,5) >= ?")
+                params.append(sub["arrive_time_start"])
+            if sub.get("arrive_time_end"):
+                where_parts.append("substr(arrive_time,12,5) <= ?")
+                params.append(sub["arrive_time_end"])
+            # Airline filter (comma-separated, LIKE match)
+            if sub.get("airline_filter"):
+                af = sub["airline_filter"]
+                like_parts = " OR ".join(["airline LIKE ?" for _ in af.split(",")])
+                where_parts.append(f"({like_parts})")
+                params.extend([f"%{x.strip()}%" for x in af.split(",")])
+            # Flight number filter
+            if sub.get("flight_no_filter"):
+                fnf = sub["flight_no_filter"]
+                fn_parts = " OR ".join(["flight_no=?" for _ in fnf.split(",")])
+                where_parts.append(f"({fn_parts})")
+                params.extend([x.strip() for x in fnf.split(",")])
+            where = " AND ".join(where_parts)
+            rows = conn.execute(f"""
                 SELECT platform, airline, flight_no, depart_time, arrive_time,
                        total_price, stops, free_baggage, baggage_weight, booking_url
-                FROM flight_prices WHERE route_key=? AND length(depart_time)>=16
+                FROM flight_prices WHERE {where}
                 ORDER BY total_price LIMIT 8
-            """, (rk,)).fetchall()
+            """, params).fetchall()
             if not rows:
                 continue
             # Check price threshold
@@ -145,11 +173,14 @@ def _push_to_subscribers():
                 content += f"\n\n🟡 含行李最低 [{pf}]: {best_bag['airline']}{best_bag['flight_no']} ¥{best_bag['total_price']:.0f}"
             if trend_text:
                 content += f"\n\n{trend_text.strip()}"
-            # Send via subscriber's own key
+            # Send via subscriber's key, fallback to global env var
             from core.notifiers.channels import send_notification
+            import os
+            sc_key = user.get("serverchan_key", "") or os.environ.get("SERVERCHAN_KEY", "")
+            pp_token = user.get("pushplus_token", "") or os.environ.get("PUSHPLUS_TOKEN", "")
             send_notification(title, content,
-                serverchan_key=user.get("serverchan_key", ""),
-                pushplus_token=user.get("pushplus_token", ""),
+                serverchan_key=sc_key,
+                pushplus_token=pp_token,
                 fallback=True)
             # Update last_pushed_at
             conn.execute("UPDATE subscriptions SET last_pushed_at=? WHERE id=?",
@@ -652,10 +683,18 @@ def api_add_subscription(data: dict):
     ac = data.get("arrive_code", "").strip()
     times = data.get("schedule_times", "08:07,20:07")
     threshold = data.get("price_threshold")
+    dep_ts = data.get("depart_time_start", "")
+    dep_te = data.get("depart_time_end", "")
+    arr_ts = data.get("arrive_time_start", "")
+    arr_te = data.get("arrive_time_end", "")
+    air_f = data.get("airline_filter", "")
+    fn_f = data.get("flight_no_filter", "")
     if not sid or not rk:
         return JSONResponse({"error": "subscriber_id and route_key required"}, 400)
     from data.storage import add_subscription
-    sub_id = add_subscription(int(sid), rk, dc, ac, times, float(threshold) if threshold else None)
+    sub_id = add_subscription(int(sid), rk, dc, ac, times,
+        float(threshold) if threshold else None,
+        dep_ts, dep_te, arr_ts, arr_te, air_f, fn_f)
     return {"success": True, "id": sub_id}
 
 @app.delete("/api/subscriptions/{sub_id}")

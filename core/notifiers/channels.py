@@ -62,14 +62,18 @@ def send_notification(
     """发送微信通知。主通道失败自动切换备用。"""
     if serverchan_key:
         if send_via_serverchan(serverchan_key, title, content):
-            try: print(f"[push] ServerChan OK: {title}")
-except: print("[push] ServerChan OK")
+            try:
+                print(f"[push] ServerChan OK: {title}")
+            except Exception:
+                pass
             return True
 
     if fallback and pushplus_token:
         if send_via_pushplus(pushplus_token, title, content):
-            try: print(f"[push] PushPlus OK: {title}")
-except: print("[push] PushPlus OK")
+            try:
+                print(f"[push] PushPlus OK: {title}")
+            except Exception:
+                pass
             return True
 
     print("[推送] 所有通道均失败")

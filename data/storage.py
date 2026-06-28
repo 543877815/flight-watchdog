@@ -88,6 +88,12 @@ def init_db():
             arrive_code TEXT NOT NULL,
             schedule_times TEXT NOT NULL DEFAULT '08:07,20:07',
             price_threshold REAL,
+            depart_time_start TEXT DEFAULT '',
+            depart_time_end TEXT DEFAULT '',
+            arrive_time_start TEXT DEFAULT '',
+            arrive_time_end TEXT DEFAULT '',
+            airline_filter TEXT DEFAULT '',
+            flight_no_filter TEXT DEFAULT '',
             active INTEGER DEFAULT 1,
             last_pushed_at TEXT,
             created_at TEXT NOT NULL
@@ -98,7 +104,21 @@ def init_db():
     try:
         conn.execute("ALTER TABLE flight_prices ADD COLUMN flight_key TEXT NOT NULL DEFAULT ''")
     except sqlite3.OperationalError:
-        pass  # column already exists
+        pass
+
+    # Add subscription filter columns (safe migration for existing DBs)
+    for col, col_type in [
+        ("depart_time_start", "TEXT DEFAULT ''"),
+        ("depart_time_end", "TEXT DEFAULT ''"),
+        ("arrive_time_start", "TEXT DEFAULT ''"),
+        ("arrive_time_end", "TEXT DEFAULT ''"),
+        ("airline_filter", "TEXT DEFAULT ''"),
+        ("flight_no_filter", "TEXT DEFAULT ''"),
+    ]:
+        try:
+            conn.execute(f"ALTER TABLE subscriptions ADD COLUMN {col} {col_type}")
+        except sqlite3.OperationalError:
+            pass
 
     # Backfill flight_key BEFORE creating unique index (avoid '' collisions)
     conn.execute("""
@@ -402,11 +422,20 @@ def get_subscriptions(subscriber_id: int = None) -> list[dict]:
 
 def add_subscription(subscriber_id: int, route_key: str, depart_code: str,
                      arrive_code: str, schedule_times: str = "08:07,20:07",
-                     price_threshold: float = None) -> int:
+                     price_threshold: float = None, depart_time_start: str = "",
+                     depart_time_end: str = "", arrive_time_start: str = "",
+                     arrive_time_end: str = "", airline_filter: str = "",
+                     flight_no_filter: str = "") -> int:
     conn = get_connection()
     cursor = conn.execute(
-        "INSERT INTO subscriptions (subscriber_id, route_key, depart_code, arrive_code, schedule_times, price_threshold, active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
-        (subscriber_id, route_key, depart_code, arrive_code, schedule_times, price_threshold, datetime.now().isoformat())
+        "INSERT INTO subscriptions (subscriber_id, route_key, depart_code, arrive_code,"
+        " schedule_times, price_threshold, depart_time_start, depart_time_end,"
+        " arrive_time_start, arrive_time_end, airline_filter, flight_no_filter,"
+        " active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+        (subscriber_id, route_key, depart_code, arrive_code, schedule_times,
+         price_threshold, depart_time_start, depart_time_end,
+         arrive_time_start, arrive_time_end, airline_filter, flight_no_filter,
+         datetime.now().isoformat())
     )
     conn.commit()
     sid = cursor.lastrowid

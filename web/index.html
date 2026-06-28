@@ -143,6 +143,7 @@ a.book-link:hover{text-decoration:underline}
     <button class="primary" onclick="toggleScrape()">&#9889; <span data-i18n="app.scrapeNow">Scrape Now</span></button>
     <button onclick="document.getElementById('alertsPanel').classList.toggle('show')">&#128276; <span data-i18n="app.alerts">Alerts</span></button>
     <button onclick="document.getElementById('schedulePanel').classList.toggle('show')"><span data-i18n="app.schedule">Schedule</span></button>
+    <button onclick="document.getElementById('subsPanel').classList.toggle('show')"><span data-i18n="subs.title">Subscriptions</span></button>
   </div>
 </div>
 
@@ -194,6 +195,36 @@ a.book-link:hover{text-decoration:underline}
     <button onclick="updateSchedule()" style="padding:4px 12px;border:1px solid #ddd;border-radius:4px;font-size:12px;cursor:pointer"><span data-i18n="schedule.save">Save</span></button>
     <span id="schedStatus" style="font-size:11px;color:#888;margin-left:8px"></span>
   </div>
+</div>
+
+<!-- Subscriptions Panel -->
+<div class="panel" id="subsPanel">
+  <h3 data-i18n="subs.title">Flight Subscriptions</h3>
+  <div class="row">
+    <div><label data-i18n="subs.name">Name</label><input id="subName" placeholder="e.g. Jack" style="width:80px"></div>
+    <div><label data-i18n="subs.scKey">ServerChan Key</label><input id="subSCKey" placeholder="SCT..." style="width:160px"></div>
+    <div><label data-i18n="subs.ppToken">PushPlus Token</label><input id="subPPToken" placeholder="(optional)" style="width:160px"></div>
+    <button class="primary" onclick="addSubscriber()"><span data-i18n="subs.addSubscriber">Add</span></button>
+  </div>
+  <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid #eee">
+    <div><label data-i18n="subs.subscriber">Subscriber</label><select id="subSel" style="width:80px"></select></div>
+    <div><label data-i18n="subs.depart">Depart</label><input id="subDep" placeholder="SHA" style="width:55px"></div>
+    <div><label data-i18n="subs.arrive">Arrive</label><input id="subArr" placeholder="BJS" style="width:55px"></div>
+    <div><label data-i18n="subs.times">Times</label>
+      <div style="display:flex;gap:6px">
+        <label style="font-size:12px;cursor:pointer"><input type="checkbox" class="subTimeCb" value="08:07" checked> 08:07</label>
+        <label style="font-size:12px;cursor:pointer"><input type="checkbox" class="subTimeCb" value="13:07" checked> 13:07</label>
+        <label style="font-size:12px;cursor:pointer"><input type="checkbox" class="subTimeCb" value="20:07" checked> 20:07</label>
+        <label style="font-size:12px;cursor:pointer"><input type="checkbox" class="subTimeCb" value="custom"> custom</label>
+        <input id="subTimesCustom" placeholder="08:00,18:00" style="width:100px;display:none" onfocus="document.querySelector('.subTimeCb[value=custom]').checked=true">
+      </div>
+    </div>
+    <div><label data-i18n="subs.maxPrice">MaxPrice</label><input id="subPrice" type="number" placeholder="opt" style="width:60px"></div>
+    <div><label data-i18n="subs.depRange">Dep Range</label><input id="subDepS" placeholder="08:00" style="width:45px">-<input id="subDepE" placeholder="18:00" style="width:45px"></div>
+    <div><label data-i18n="subs.arrRange">Arr Range</label><input id="subArrS" placeholder="10:00" style="width:45px">-<input id="subArrE" placeholder="22:00" style="width:45px"></div>
+    <button class="primary" onclick="addSubscription()"><span data-i18n="subs.subscribe">Subscribe</span></button>
+  </div>
+  <div id="subsList" style="margin-top:12px"></div>
 </div>
 
 <div class="container">
@@ -433,6 +464,28 @@ const I18N = {
     'misc.yes': '有',
     'misc.no': '无',
     'misc.in': '于',
+
+    'subs.title': '航班订阅',
+    'subs.name': '名称',
+    'subs.scKey': 'Server酱 Key',
+    'subs.ppToken': 'PushPlus Token',
+    'subs.addSubscriber': '添加',
+    'subs.subscriber': '订阅者',
+    'subs.depart': '出发',
+    'subs.arrive': '到达',
+    'subs.times': '时段',
+    'subs.maxPrice': '最高价',
+    'subs.depRange': '出发时段',
+    'subs.arrRange': '到达时段',
+    'subs.airline': '航司',
+    'subs.flightNo': '航班号',
+    'subs.subscribe': '订阅',
+    'subs.noSubs': '暂无订阅者，请在上方添加。',
+    'subs.subscriberCol': '订阅者',
+    'subs.routeCol': '航线',
+    'subs.timesCol': '时段',
+    'subs.filtersCol': '过滤',
+    'subs.maxPriceCol': '最高价',
   },
 
   en: {
@@ -604,6 +657,28 @@ const I18N = {
     'misc.yes': 'Yes',
     'misc.no': 'No',
     'misc.in': 'in',
+
+    'subs.title': 'Flight Subscriptions',
+    'subs.name': 'Name',
+    'subs.scKey': 'ServerChan Key',
+    'subs.ppToken': 'PushPlus Token',
+    'subs.addSubscriber': 'Add',
+    'subs.subscriber': 'Subscriber',
+    'subs.depart': 'Depart',
+    'subs.arrive': 'Arrive',
+    'subs.times': 'Times',
+    'subs.maxPrice': 'Max Price',
+    'subs.depRange': 'Dep Range',
+    'subs.arrRange': 'Arr Range',
+    'subs.airline': 'Airline',
+    'subs.flightNo': 'Flight No',
+    'subs.subscribe': 'Subscribe',
+    'subs.noSubs': 'No subscribers yet. Add one above.',
+    'subs.subscriberCol': 'Subscriber',
+    'subs.routeCol': 'Route',
+    'subs.timesCol': 'Times',
+    'subs.filtersCol': 'Filters',
+    'subs.maxPriceCol': 'Max Price',
   }
 };
 
@@ -1196,7 +1271,94 @@ async function updateSchedule() {
   loadSchedule();
 }
 
+// Toggle custom time input
+document.querySelector('.subTimeCb[value=custom]').addEventListener('change', function(){
+  document.getElementById('subTimesCustom').style.display = this.checked ? 'inline' : 'none';
+});
+
 setInterval(loadSchedule, 30000);
+
+// ── Subscriptions ──
+async function loadSubs(){
+  try {
+    const subs = await fetch(API+'/api/subscribers').then(r=>r.json());
+    const subSel = document.getElementById('subSel');
+    subSel.innerHTML = subs.map(s=>`<option value="${s.id}">${s.name}</option>`).join('');
+    // Auto-fill key from first subscriber
+    if (subs.length > 0) {
+      document.getElementById('subSCKey').value = subs[0].serverchan_key || '';
+      document.getElementById('subPPToken').value = subs[0].pushplus_token || '';
+    }
+    let html = '<table style="width:100%;font-size:12px"><tr><th>Subscriber</th><th>Route</th><th>Times</th><th>Filters</th><th>MaxPrice</th><th></th></tr>';
+    for (const s of subs) {
+      const ssubs = await fetch(API+`/api/subscribers/${s.id}/subscriptions`).then(r=>r.json());
+      for (const ss of ssubs) {
+        let filters = [];
+        if (ss.depart_time_start||ss.depart_time_end) filters.push(`dep ${ss.depart_time_start||'00:00'}-${ss.depart_time_end||'24:00'}`);
+        if (ss.arrive_time_start||ss.arrive_time_end) filters.push(`arr ${ss.arrive_time_start||'00:00'}-${ss.arrive_time_end||'24:00'}`);
+        html += `<tr>
+          <td>${s.name}</td><td>${ss.route_key}</td><td>${ss.schedule_times}</td>
+          <td>${filters.join(' | ')||'-'}</td>
+          <td>${ss.price_threshold?'CNY '+ss.price_threshold:'-'}</td>
+          <td><button onclick="deleteSub(${ss.id})" style="background:none;border:none;cursor:pointer;color:#c5221f">x</button></td>
+        </tr>`;
+      }
+    }
+    html += '</table>';
+    if (subs.length === 0) html = '<p style="color:#999;font-size:13px">No subscribers yet.</p>';
+    document.getElementById('subsList').innerHTML = html;
+  } catch(e) {}
+}
+
+async function addSubscriber() {
+  const name = document.getElementById('subName').value.trim();
+  const sc = document.getElementById('subSCKey').value.trim();
+  const pp = document.getElementById('subPPToken').value.trim();
+  if (!name) { alert('Name required'); return; }
+  await fetch(API+'/api/subscribers', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name, serverchan_key: sc, pushplus_token: pp})});
+  document.getElementById('subName').value = '';
+  loadSubs();
+}
+
+async function addSubscription() {
+  const sid = parseInt(document.getElementById('subSel').value);
+  const dep = document.getElementById('subDep').value.trim().toUpperCase();
+  const arr = document.getElementById('subArr').value.trim().toUpperCase();
+  // Collect times from checkboxes
+  const cbs = document.querySelectorAll('.subTimeCb:checked');
+  let times = [];
+  cbs.forEach(cb => {
+    if (cb.value === 'custom') {
+      const customVal = document.getElementById('subTimesCustom').value.trim();
+      if (customVal) times = times.concat(customVal.split(',').map(t=>t.trim()));
+    } else {
+      times.push(cb.value);
+    }
+  });
+  if (times.length === 0) { alert('Select at least one time slot'); return; }
+  times = times.join(',');
+  const price = document.getElementById('subPrice').value;
+  if (!sid || !dep || !arr) { alert('Fill subscriber, depart, arrive'); return; }
+  const rk = dep + '-' + arr;
+  await fetch(API+'/api/subscriptions', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({
+      subscriber_id: sid, route_key: rk, depart_code: dep, arrive_code: arr,
+      schedule_times: times, price_threshold: price||null,
+      depart_time_start: document.getElementById('subDepS').value.trim(),
+      depart_time_end: document.getElementById('subDepE').value.trim(),
+      arrive_time_start: document.getElementById('subArrS').value.trim(),
+      arrive_time_end: document.getElementById('subArrE').value.trim()
+    })});
+  loadSubs();
+}
+
+async function deleteSub(id) {
+  await fetch(API+'/api/subscriptions/'+id, {method:'DELETE'});
+  loadSubs();
+}
+
+loadSubs();
 </script>
 </body>
 </html>

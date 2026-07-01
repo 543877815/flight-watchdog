@@ -144,6 +144,7 @@ a.book-link:hover{text-decoration:underline}
     <button onclick="document.getElementById('alertsPanel').classList.toggle('show')">&#128276; <span data-i18n="app.alerts">Alerts</span></button>
     <button onclick="document.getElementById('schedulePanel').classList.toggle('show')"><span data-i18n="app.schedule">Schedule</span></button>
     <button onclick="document.getElementById('subsPanel').classList.toggle('show')"><span data-i18n="subs.title">Subscriptions</span></button>
+    <button onclick="loadLogs();document.getElementById('logsPanel').classList.toggle('show')">📋 <span data-i18n="app.logs">Logs</span></button>
   </div>
 </div>
 
@@ -227,6 +228,28 @@ a.book-link:hover{text-decoration:underline}
   <div id="subsList" style="margin-top:12px"></div>
 </div>
 
+<!-- Logs Panel -->
+<div class="panel" id="logsPanel">
+  <h3 data-i18n="logs.title">System Logs</h3>
+  <div class="filters" style="margin-bottom:8px">
+    <select id="logCat" onchange="loadLogs()">
+      <option value="" data-i18n="logs.allCategories">All categories</option>
+      <option value="system">System</option>
+      <option value="push">Push</option>
+      <option value="scrape">Scrape</option>
+      <option value="error">Errors</option>
+    </select>
+    <select id="logLevel" onchange="loadLogs()">
+      <option value="" data-i18n="logs.allLevels">All levels</option>
+      <option value="INFO">Info</option>
+      <option value="WARN">Warning</option>
+      <option value="ERROR">Error</option>
+    </select>
+    <button onclick="loadLogs()"><span data-i18n="logs.refresh">Refresh</span></button>
+  </div>
+  <div id="logsTable" style="max-height:400px;overflow-y:auto"></div>
+</div>
+
 <div class="container">
   <div class="stats" id="statsRow"></div>
 
@@ -303,6 +326,7 @@ const I18N = {
     'app.scrapeNow': '立即抓取',
     'app.alerts': '提醒',
     'app.schedule': '定时',
+    'app.logs': '日志',
 
     'stats.totalFlights': '航班总数',
     'stats.minPrice': '最低价',
@@ -486,6 +510,16 @@ const I18N = {
     'subs.timesCol': '时段',
     'subs.filtersCol': '过滤',
     'subs.maxPriceCol': '最高价',
+
+    'logs.title': '系统日志',
+    'logs.allCategories': '全部分类',
+    'logs.allLevels': '全部级别',
+    'logs.refresh': '刷新',
+    'logs.noLogs': '暂无日志。',
+    'logs.time': '时间',
+    'logs.cat': '类别',
+    'logs.level': '级别',
+    'logs.message': '消息',
   },
 
   en: {
@@ -496,6 +530,7 @@ const I18N = {
     'app.scrapeNow': 'Scrape Now',
     'app.alerts': 'Alerts',
     'app.schedule': 'Schedule',
+    'app.logs': 'Logs',
 
     'stats.totalFlights': 'Total Flights',
     'stats.minPrice': 'Min Price',
@@ -679,6 +714,16 @@ const I18N = {
     'subs.timesCol': 'Times',
     'subs.filtersCol': 'Filters',
     'subs.maxPriceCol': 'Max Price',
+
+    'logs.title': 'System Logs',
+    'logs.allCategories': 'All categories',
+    'logs.allLevels': 'All levels',
+    'logs.refresh': 'Refresh',
+    'logs.noLogs': 'No logs yet.',
+    'logs.time': 'Time',
+    'logs.cat': 'Cat',
+    'logs.level': 'Level',
+    'logs.message': 'Message',
   }
 };
 
@@ -1359,6 +1404,28 @@ async function deleteSub(id) {
 }
 
 loadSubs();
+
+// ── Logs ──
+async function loadLogs(){
+  try {
+    const params = new URLSearchParams({limit: 100});
+    const cat = document.getElementById('logCat').value; if (cat) params.set('category', cat);
+    const lvl = document.getElementById('logLevel').value; if (lvl) params.set('level', lvl);
+    const logs = await fetch(API+'/api/logs?'+params).then(r=>r.json());
+    const colors = {INFO: '#1a56db', WARN: '#d97706', ERROR: '#c5221f'};
+    let html = '<table style="width:100%;font-size:11px"><tr><th>Time</th><th>Cat</th><th>Level</th><th>Message</th></tr>';
+    logs.forEach(l => {
+      html += `<tr>
+        <td style="white-space:nowrap">${(l.ts||'').substring(5,19)}</td>
+        <td>${l.category||''}</td>
+        <td><span style="color:${colors[l.level]||'#888'};font-weight:600">${l.level||''}</span></td>
+        <td>${l.message||''}${l.detail?'<br><small style=color:#999>'+l.detail.substring(0,120)+'</small>':''}</td></tr>`;
+    });
+    html += '</table>';
+    if (!logs.length) html = `<p style="color:#999;font-size:13px">${t('logs.noLogs')}</p>`;
+    document.getElementById('logsTable').innerHTML = html;
+  } catch(e) {}
+}
 </script>
 </body>
 </html>

@@ -71,6 +71,18 @@ def init_db():
             last_triggered_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS event_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            level TEXT NOT NULL DEFAULT 'INFO',
+            category TEXT NOT NULL DEFAULT 'system',
+            message TEXT NOT NULL,
+            detail TEXT DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_event_ts ON event_log(ts);
+        CREATE INDEX IF NOT EXISTS idx_event_cat ON event_log(category);
+
         CREATE TABLE IF NOT EXISTS subscribers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT DEFAULT '',
@@ -447,6 +459,37 @@ def delete_subscription(sub_id: int):
     conn.execute("DELETE FROM subscriptions WHERE id=?", (sub_id,))
     conn.commit()
     conn.close()
+
+def log_event(level: str, category: str, message: str, detail: str = ""):
+    """Write an event to the log table. Auto-clean logs older than 7 days."""
+    conn = get_connection()
+    conn.execute(
+        "INSERT INTO event_log (ts, level, category, message, detail) VALUES (?, ?, ?, ?, ?)",
+        (datetime.now().isoformat(), level, category, message, detail[:2000] if detail else "")
+    )
+    conn.execute("DELETE FROM event_log WHERE ts < ?", ((datetime.now() - timedelta(days=7)).isoformat(),))
+    conn.commit()
+    conn.close()
+
+def get_event_logs(limit: int = 50, category: str = None, level: str = None) -> list[dict]:
+    """Query recent event logs with optional filters."""
+    conn = get_connection()
+    where = []
+    params = []
+    if category:
+        where.append("category=?")
+        params.append(category)
+    if level:
+        where.append("level=?")
+        params.append(level)
+    sql = "SELECT * FROM event_log"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY ts DESC LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return rows
 
 def get_active_subscriptions_for_time(time_str: str) -> list[dict]:
     """Return active subscriptions whose schedule_times contains the given HH:MM time."""

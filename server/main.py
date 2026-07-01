@@ -21,6 +21,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from data.storage import log_event as db_log
+
 from data.storage import init_db, query_latest, get_stats, get_connection
 from data.config import ConfigManager
 from data.models import RouteConfig
@@ -38,19 +40,19 @@ def init_scheduler():
         from apscheduler.triggers.cron import CronTrigger
         from apscheduler.triggers.interval import IntervalTrigger
         scheduler = BackgroundScheduler()
-        # Full scrape 3x daily
         for t in schedule_times:
             h, m = t.split(":")
             scheduler.add_job(run_scheduled_scrape, CronTrigger(hour=int(h), minute=int(m)), id=f"scrape_{t}")
-        # Poll subscriptions every 60s — push if any match current time
         scheduler.add_job(_push_to_subscribers, IntervalTrigger(seconds=60), id="poll_subs")
         scheduler.start()
-    except Exception:
-        pass
+        db_log("INFO", "system", f"Scheduler started: scrape={schedule_times} poll=60s")
+    except Exception as e:
+        db_log("WARN", "system", f"Scheduler init failed: {str(e)[:200]}")
 
 def run_scheduled_scrape():
     """Run a full scrape for all configured routes, then push to subscribers."""
     global last_run_result
+    db_log("INFO", "scrape", "Scheduled scrape starting")
     try:
         config = ConfigManager().load()
         from core.orchestrator import run_pipeline
@@ -58,29 +60,49 @@ def run_scheduled_scrape():
         result = run_pipeline(config_dict, push=False)
         total = sum(len(v) for v in result.values())
         last_run_result = {"time": datetime.now().isoformat(), "flights": total, "status": "ok"}
+        db_log("INFO", "scrape", f"Done: {total} flights")
 
         # Push to subscribers matching current time
         _push_to_subscribers()
     except Exception as e:
+        db_log("ERROR", "scrape", f"Scrape failed: {str(e)[:200]}")
         last_run_result = {"time": datetime.now().isoformat(), "flights": 0, "status": str(e)[:100]}
 
 def _push_to_subscribers():
-    """Send personalized push to subscribers whose schedule matches now."""
+    """Send personalized push to subscribers whose schedule matches now.
+    Only pushes if data was scraped within the last 2 hours (freshness check).
+    Use run_scheduled_scrape() to refresh data at cron times (08:07/13:07/20:07).
+    """
     now = datetime.now()
     time_str = now.strftime("%H:%M")
     try:
         from data.storage import get_active_subscriptions_for_time, get_subscribers, get_connection
+        from datetime import timedelta
         subs = get_active_subscriptions_for_time(time_str)
         if not subs:
             return
+        db_log("INFO", "push", f"Poll: {len(subs)} subscriptions match {time_str}")
+
+        # Check data freshness — skip if stale
+        fresh_cutoff = (now - timedelta(hours=2)).isoformat()
         subscribers = {s["id"]: s for s in get_subscribers()}
         conn = get_connection()
+        pushed = 0
+        skipped_stale = 0
         for sub in subs:
             sid = sub["subscriber_id"]
             user = subscribers.get(sid)
             if not user or not user["active"]:
                 continue
             rk = sub["route_key"]
+            # Freshness check: skip if data > 2h old (wait for next cron scrape)
+            latest_ts = conn.execute(
+                "SELECT MAX(fetched_at) as ts FROM flight_prices WHERE route_key=?",
+                (rk,)
+            ).fetchone()
+            if not latest_ts or not latest_ts["ts"] or latest_ts["ts"] < fresh_cutoff:
+                skipped_stale += 1
+                continue
             # Build filtered query for this subscription
             where_parts = ["route_key=?", "length(depart_time)>=16"]
             params = [rk]
@@ -185,15 +207,25 @@ def _push_to_subscribers():
             # Update last_pushed_at
             conn.execute("UPDATE subscriptions SET last_pushed_at=? WHERE id=?",
                          (now.isoformat(), sub["id"]))
+            pushed += 1
         conn.commit()
         conn.close()
-    except Exception:
-        pass  # don't let push failure block the scheduler
+        if skipped_stale:
+            db_log("WARN", "push", f"Skipped {skipped_stale} stale routes at {time_str} — triggering full scrape")
+            # Auto-trigger a fresh scrape so next poll has fresh data
+            import threading
+            t = threading.Thread(target=run_scheduled_scrape, daemon=True)
+            t.start()
+        if pushed:
+            db_log("INFO", "push", f"Sent {pushed} pushes at {time_str} (skipped {skipped_stale} stale)")
+    except Exception as e:
+        db_log("ERROR", "push", f"Push failed: {str(e)[:200]}")
 
 app = FastAPI(title="Flight Price Monitor", version="1.0")
 
 @app.on_event("startup")
 def startup_event():
+    db_log("INFO", "system", "Server started")
     init_scheduler()
 
 app.add_middleware(
@@ -922,6 +954,14 @@ def _parse_harness_output(stdout):
         return json.loads(stdout[json_start:json_end + 1])
     except json.JSONDecodeError:
         return []
+
+
+# ── Logs ────────────────────────────────────────────────
+
+@app.get("/api/logs")
+def api_get_logs(limit: int = Query(50), category: str = Query(None), level: str = Query(None)):
+    from data.storage import get_event_logs
+    return get_event_logs(limit, category, level)
 
 
 # ── Schedule ────────────────────────────────────────────
